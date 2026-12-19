@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -292,6 +293,134 @@ class DeploymentProofTests(unittest.TestCase):
             self.guard.plan('push', {}, SHA)
 
 
+class MergeTreeProofTests(unittest.TestCase):
+    BASE = 'c' * 40
+    HEAD = 'd' * 40
+    TREE = 'e' * 40
+    TESTED = 'f' * 40
+
+    def setUp(self):
+        self.client = GitHubFixture()
+        self.guard = deployment.DeploymentGuard(self.client, 200, 1)
+        self.pr = run_fixture(101, sha=self.HEAD)
+        self.pr.update(event='pull_request', head_branch='feature')
+        self.pr_jobs = jobs_fixture(self.pr)
+        self.pr_jobs.append({
+            'name': f'FULL tested {self.TESTED} {self.TREE}',
+            'run_id': 101, 'head_sha': self.HEAD,
+            'status': 'completed', 'conclusion': 'success',
+            'steps': [{'name': 'Record actual tested merge commit and tree',
+                       'status': 'completed', 'conclusion': 'success'}],
+        })
+        self.commits = {
+            sha: {'sha': sha, 'tree': {'sha': self.TREE},
+                  'parents': [{'sha': self.BASE}, {'sha': self.HEAD}]}
+            for sha in (SHA, self.TESTED)
+        }
+        original_get, original_collection = self.client.get, self.client.collection
+
+        def get(path):
+            if path.startswith('git/commits/'):
+                sha = path.rsplit('/', 1)[1]
+                if sha not in self.commits:
+                    raise deployment.Unqualified('Missing commit')
+                return copy.deepcopy(self.commits[sha])
+            if path == 'actions/runs/101':
+                return copy.deepcopy(self.pr)
+            return original_get(path)
+
+        def collection(path, key):
+            if key == 'workflow_runs' and 'event=pull_request' in path:
+                return copy.deepcopy([self.pr])
+            if key == 'jobs' and 'runs/101/' in path:
+                return copy.deepcopy(self.pr_jobs)
+            return original_collection(path, key)
+
+        self.client.get, self.client.collection = get, collection
+
+    def reuse_main(self):
+        self.client.jobs[0]['conclusion'] = 'skipped'
+        self.client.jobs.append({
+            'name': 'Reuse FULL 101 1', 'run_id': 100, 'head_sha': SHA,
+            'status': 'completed', 'conclusion': 'success',
+            'steps': [{'name': 'Verify identical PR FULL proof',
+                       'status': 'completed', 'conclusion': 'success'}],
+        })
+
+    def test_identical_tree_and_parents_can_reuse_and_authorize_exact_main(self):
+        self.assertEqual(self.guard.plan_reuse(SHA), {'run_id': '101', 'attempt': '1'})
+        self.reuse_main()
+        self.guard.verify_ci(SHA, 100, 1, automatic=True)
+        self.assertEqual(self.guard.plan('workflow_dispatch', {}, SHA)['reuse'], 'true')
+
+    def test_different_tree_or_parents_and_missing_commit_fall_back_to_full(self):
+        cases = (
+            lambda: self.commits[SHA]['tree'].update(sha=OTHER_SHA),
+            lambda: self.commits[self.TESTED]['parents'][0].update(sha=OTHER_SHA),
+            lambda: self.commits[SHA]['parents'].pop(),
+            lambda: self.commits.pop(self.TESTED),
+        )
+        for change in cases:
+            with self.subTest(change=change):
+                self.setUp()
+                change()
+                self.assertEqual(self.guard.plan_reuse(SHA), {})
+                self.reuse_main()
+                with self.assertRaises(deployment.Unqualified):
+                    self.guard.verify_ci(SHA, 100, 1, automatic=True)
+
+    def test_pr_proof_must_be_real_latest_success_from_same_repo(self):
+        cases = (
+            lambda: self.pr.update(status='queued', conclusion=None),
+            lambda: self.pr.update(conclusion='failure'),
+            lambda: self.pr.update(event='push'),
+            lambda: self.pr.update(workflow_id=99),
+            lambda: self.pr.update(head_repository={'full_name': 'another/fork'}),
+            lambda: self.pr.update(head_sha=OTHER_SHA),
+            lambda: self.pr.update(run_attempt=2),
+            lambda: self.pr_jobs[0].update(conclusion='skipped'),
+            lambda: self.pr_jobs[1].update(conclusion='failure'),
+            lambda: self.pr_jobs[2].update(conclusion='skipped'),
+            lambda: self.pr_jobs[2].update(head_sha=OTHER_SHA),
+            lambda: self.pr_jobs[2].update(name=f'FULL tested {self.TESTED} {OTHER_SHA}'),
+            lambda: self.pr_jobs[2].update(steps=[]),
+            lambda: self.pr_jobs.pop(),
+        )
+        for change in cases:
+            with self.subTest(change=change):
+                self.setUp()
+                self.reuse_main()
+                change()
+                with self.assertRaises(deployment.Unqualified):
+                    self.guard.verify_ci(SHA, 100, 1, automatic=True)
+                # A rerun without its own matching job history must not be used by
+                # main; other invalid candidates also fall back to actual FULL.
+                if self.pr['run_attempt'] == 1:
+                    self.assertEqual(self.guard.plan_reuse(SHA), {})
+
+    def test_main_reuse_job_must_succeed_without_conflicting_actual_full(self):
+        for changes in ({'conclusion': 'failure'}, {'steps': []}, {'run_id': 5},
+                        {'name': 'Reuse FULL 101 2'}):
+            with self.subTest(changes=changes):
+                self.setUp()
+                self.reuse_main()
+                self.client.jobs[-1].update(changes)
+                with self.assertRaises(deployment.Unqualified):
+                    self.guard.verify_ci(SHA, 100, 1, automatic=True)
+        self.setUp()
+        self.reuse_main()
+        self.client.jobs[0]['conclusion'] = 'failure'
+        with self.assertRaises(deployment.Unqualified):
+            self.guard.verify_ci(SHA, 100, 1, automatic=True)
+
+    def test_reuse_proof_is_revalidated_before_publish(self):
+        self.reuse_main()
+        self.guard.verify_ci(SHA, 100, 1, automatic=True)
+        self.pr.update(run_attempt=2, status='queued', conclusion=None)
+        with self.assertRaises(deployment.Unqualified):
+            self.guard.verify_ci(SHA, 100, 1, automatic=True)
+
+
 class CurrentMainGuardTests(unittest.TestCase):
     """The read-only pre-check must never turn into a deployment credential."""
 
@@ -331,8 +460,9 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_required_full_context_only_exists_in_full_ci_and_cannot_pass_on_skipped_dependency(self):
         ci = self.workflow('ci.yml')
-        self.assertIn('name: Full quality gate\n    if: always()\n    needs: full', ci)
-        self.assertIn('run: test "$FULL_RESULT" = success', ci)
+        self.assertIn('name: Full quality gate\n    if: always()\n    needs: [plan, full, evidence, reuse]', ci)
+        self.assertIn('test "$FULL_RESULT" = success && test "$EVIDENCE_RESULT" = success', ci)
+        self.assertIn('test "$FULL_RESULT" = skipped && test "$REUSE_RESULT" = success', ci)
         self.assertIn('target-sha: ${{ github.sha }}', ci)
         quick = self.workflow('quality-quick.yml')
         self.assertNotIn('name: Full quality gate', quick)
@@ -340,6 +470,43 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('QUALITY_BASE_REF: ${{ github.event.before }}', quick)
         self.assertIn('fetch-depth: 0', quick)
         self.assertIn("if: steps.scope.outputs.frontend == 'true'", quick)
+
+    def test_required_gate_enforces_exclusive_success_for_each_event(self):
+        ci = self.workflow('ci.yml')
+        gate = ci.split('      - name: Require actual FULL or verified identical merge tree', 1)[1]
+        shell = '\n'.join(line.removeprefix('          ') for line in gate.split('        run: |\n', 1)[1].splitlines())
+        cases = (
+            ('pull_request', 'success', 'success', 'success', 'skipped', True),
+            ('pull_request', 'success', 'skipped', 'skipped', 'success', False),
+            ('pull_request', 'success', 'success', 'failure', 'skipped', False),
+            ('push', 'success', 'success', 'skipped', 'skipped', True),
+            ('push', 'success', 'skipped', 'skipped', 'success', True),
+            ('push', 'success', 'failure', 'skipped', 'success', False),
+            ('push', 'success', 'skipped', 'skipped', 'skipped', False),
+            ('push', 'failure', 'skipped', 'skipped', 'success', False),
+            ('push', 'success', 'success', 'skipped', 'success', False),
+            ('push', 'success', 'cancelled', 'skipped', 'success', False),
+        )
+        for event, plan, full, evidence, reuse, expected in cases:
+            with self.subTest(event=event, plan=plan, full=full, evidence=evidence, reuse=reuse):
+                env = dict(os.environ, EVENT=event, PLAN_RESULT=plan, FULL_RESULT=full,
+                           EVIDENCE_RESULT=evidence, REUSE_RESULT=reuse)
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', shell],
+                                        env=env, capture_output=True, check=False)
+                self.assertEqual(result.returncode == 0, expected)
+
+    def test_reuse_is_bound_to_actual_full_outputs_and_read_only_api(self):
+        ci = self.workflow('ci.yml')
+        self.assertIn('actions: read', ci)
+        self.assertIn('FULL tested ${{ needs.full.outputs.tested-sha }} ${{ needs.full.outputs.tested-tree }}', ci)
+        self.assertIn('test "$TESTED_SHA" = "$GITHUB_SHA"', ci)
+        self.assertIn("if: needs.plan.outputs.run_id == ''", ci)
+        self.assertIn('python3 scripts/quality-deployment.py plan-reuse', ci)
+        self.assertIn('python3 scripts/quality-deployment.py verify-reuse', ci)
+        self.assertIn('Reuse FULL ${{ needs.plan.outputs.run_id }} ${{ needs.plan.outputs.attempt }}', ci)
+        full = self.workflow('quality-full.yml')
+        self.assertIn('$(git rev-parse HEAD^{tree})', full)
+        self.assertIn('value: ${{ jobs.validate.outputs.tree }}', full)
 
     def test_common_full_workflow_keeps_real_full_caddy_and_immutable_checkout(self):
         full = self.workflow('quality-full.yml')
@@ -361,7 +528,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('group: ci-${{ github.ref }}', ci)
         self.assertIn('cancel-in-progress: false', ci)
         self.assertIn('timeout-minutes: 10', ci)
-        self.assertIn('name: Full quality gate\n    if: always()\n    needs: full', ci)
+        self.assertIn('name: Full quality gate\n    if: always()\n    needs: [plan, full, evidence, reuse]', ci)
         quick = self.workflow('quality-quick.yml')
         self.assertIn('group: quick-${{ github.ref }}', quick)
         self.assertIn('cancel-in-progress: true', quick)
@@ -426,8 +593,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('group: noizycologne-production', deploy)
         self.assertIn('cancel-in-progress: false', deploy)
         ci = self.workflow('ci.yml')
-        self.assertIn('name: Full quality gate\n    if: always()\n    needs: full', ci)
-        self.assertIn('run: test "$FULL_RESULT" = success', ci)
+        self.assertIn('name: Full quality gate\n    if: always()\n    needs: [plan, full, evidence, reuse]', ci)
+        self.assertIn('test "$FULL_RESULT" = success && test "$EVIDENCE_RESULT" = success', ci)
+        self.assertIn('test "$FULL_RESULT" = skipped && test "$REUSE_RESULT" = success', ci)
 
 
 class DeploymentCommandTests(unittest.TestCase):

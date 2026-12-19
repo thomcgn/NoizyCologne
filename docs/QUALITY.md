@@ -5,7 +5,8 @@ Unterverzeichnissen. Lokal laufen nach zusammenhängenden Änderungen nur betrof
 Tests und notwendige statische/Compiler-/Typprüfungen. Der verpflichtende
 Commit-Hook führt **QUICK** aus; unmittelbar davor ist kein manueller QUICK-Lauf
 nötig. **FULL läuft in GitHub Actions** und bleibt vor Merge nach `main` und
-Deployment für den exakten akzeptierten Commit verbindlich. Ein lokaler FULL-Lauf
+Deployment für den akzeptierten Dateibaum verbindlich (exakte SHA oder der
+streng verifizierte PR-Merge-Nachweis unten). Ein lokaler FULL-Lauf
 ist ausschließlich bei ausdrücklich notwendiger Fehlerdiagnose vorgesehen.
 
 Fehler, Compilerwarnungen, Conversion- und Null-Type-Safety-Diagnosen werden behoben.
@@ -104,8 +105,8 @@ Diese Wiederverwendung betrifft zusätzliche manuelle Entwicklungsläufe. Der
 verpflichtende Hook und CI führen ihre bestehenden Prüfungen weiterhin aus.
 Keine Skip-Flags, alternativen Hookpfade oder alten Erfolgsmarker zur Freigabe
 verwenden. Ein Hookfehler wird behoben; der nächste reguläre Commitversuch führt
-QUICK erneut aus. Für CI-Freigaben zählt unverändert ausschließlich der exakte
-akzeptierte Commit, niemals ein Erfolg eines abweichenden Stands.
+QUICK erneut aus. Der einzige CI-Wiederverwendungsfall neben derselben SHA ist
+der unten beschriebene nachweislich identische PR-Merge-Tree samt Eltern.
 
 ### Zusätzliche lokale Browserprüfungen
 
@@ -327,35 +328,46 @@ darf der bei einem Teilcommit gesetzte `GIT_INDEX_FILE` nicht in fremde
 Test-Repositories gelangen. Der echte Hook prüft weiterhin den vom Commit
 bereitgestellten Index; Teilcommits müssen fremde gestagte Dateien erhalten.
 
-### GitHub Actions und Freigabe derselben SHA
+### GitHub Actions und Freigabe des akzeptierten Merge-Trees
 
 - `quality-quick.yml`: Push auf Feature-Branches, QUICK mit Commitbereich; Node/npm
   und Java nur für betroffene Module. Eine unbekannte Push-Basis erweitert den Umfang.
-- `ci.yml`: Pull Requests nach `main` und Push auf `main`, FULL über
-  `quality-full.yml`, einschließlich Caddy-Validierung. Der eindeutige erforderliche
-  Check **Full quality gate** läuft mit `always()` und verlangt ausdrücklich
-  `success` des vollständigen Vorgängers. `skipped`, `cancelled`, `failure` und
-  unvollständige Läufe gelten nicht als Erfolg.
-- `ghcr.yml`: automatisch erst nach abgeschlossenem erfolgreichen CI-Push-Lauf auf
-  `main`. `quality-deployment.py` validiert Workflowpfad, Repository, Auslöser,
-  Branch, neueste Run-ID/Attempt, exakte SHA, FULL-/Caddy-Schritte und Checkstatus.
-  Bei Automatik muss die geprüfte SHA noch aktueller `main` sein. Checkout,
-  Image-Tags und Serverdeployment verwenden durchgängig diese SHA, nicht die
-  möglicherweise inzwischen geänderte `github.sha` des `workflow_run`-Kontexts.
+- `ci.yml`: Jeder PR nach `main` führt echtes FULL über `quality-full.yml`
+  inklusive Caddy aus. Ein nachgelagerter Nachweisjob protokolliert die tatsächlich
+  ausgecheckte Merge-SHA und deren vollständige Git-Tree-SHA in seinem Jobnamen.
+  Der erforderliche Check **Full quality gate** verlangt den Erfolg von FULL und
+  Nachweis. QUICK genügt niemals.
+- Beim Push auf `main` darf CI den neuesten erfolgreichen PR-CI-Lauf nur für
+  einen normalen Merge mit exakt denselben beiden Git-Eltern in gleicher
+  Reihenfolge und derselben gesamten Tree-SHA wiederverwenden. Der Prüfer liest
+  GitHub-Commitobjekte sowie Run, aktuelle Attempt-ID, tatsächliche FULL- und
+  Caddy-Schritte und den Nachweisjob über die GitHub API. Kein Cache oder
+  heruntergeladenes Artefakt ist ein Freigabenachweis. Ohne eindeutigen Nachweis
+  läuft tatsächliches FULL (auch bei Squash/Rebase, normalen Direktpushes, alten PRs ohne
+  Nachweis oder API-Fehler). Ändert sich der ausgewählte Nachweis während der
+  Prüfung, bleibt die Freigabe gesperrt; ein erneuter CI-Lauf entscheidet neu.
+- Der Pflichtcheck behält denselben Namen und verlangt entweder erfolgreiches
+  tatsächliches FULL oder den erfolgreich verifizierten Wiederverwendungsjob;
+  ein fehlgeschlagenes FULL wird nicht durch Wiederverwendung überdeckt.
+- `ghcr.yml`: automatisch erst nach abgeschlossenem erfolgreichen CI-Push-Lauf
+  auf `main`. `quality-deployment.py` validiert Workflowpfad, eigenes Repository,
+  Auslöser, Branch, neueste Run-ID/Attempt, exakte Ziel-SHA, FULL-/Caddy-Schritte
+  und Checkstatus. Bei Wiederverwendung wird der im main-Job bezeichnete
+  ursprüngliche PR-Nachweis erneut unabhängig verifiziert. Bei Automatik muss
+  die Ziel-SHA noch aktueller `main` sein. Checkout, Image-Tags und Deployment
+  verwenden durchgängig diese SHA, nicht die möglicherweise inzwischen
+  geänderte `github.sha` des `workflow_run`-Kontexts.
 - Manuell: Ein abgeschlossener vertrauenswürdiger CI-Push-auf-main-Lauf derselben
-  SHA darf wiederverwendet werden. Sonst läuft FULL im eigenen Workflow. Ein
-  manueller Feature-Branch-Aufruf prüft konservativ erneut FULL; sein QUICK-Erfolg
-  autorisiert kein Deployment. Der Nachweis wird vor Publish und SSH erneut geprüft.
+  SHA darf nach den gleichen Regeln wiederverwendet werden. Sonst läuft FULL im
+  eigenen Workflow. Der Nachweis wird vor Publish und SSH erneut geprüft.
 
-Ein PR prüft normalerweise einen synthetischen Merge-Commit. Sein Erfolg
-berechtigt **nicht** zur Veröffentlichung eines abweichenden späteren main-Commits.
-Deshalb bleiben PR-FULL und main-FULL erforderlich, wenn ihre SHAs verschieden sind.
-Entfernt ist der frühere parallele zweite FULL-Lauf in GHCR für dieselbe main-SHA.
-Die bestehende GHCR-/SSH-Auslieferung mit Smoke-Tests und Rollback bleibt erhalten.
+Die Wiederverwendung setzt voraus, dass FULL den versionierten Dateibaum prüft,
+nicht commit-spezifische Metadaten wie Signatur, Author oder Commitzeit. Ein
+PR-Head allein oder ein abweichender Dateibaum ist weiterhin kein Nachweis.
+Die GHCR-/SSH-Auslieferung mit Smoke-Tests und Rollback bleibt unverändert.
 
 Maven- und npm-Dependency-Caches bleiben aktiv. Es gibt keinen Cache „FULL war
-irgendwann grün“; nur der streng validierte GitHub-Lauf derselben SHA kann als
-Freigabe dienen. Getrennte GHA-Layercaches für Backend, Frontend und Landing beschleunigen Docker-Builds; `pull: true` löst Basisimages aktuell auf. Diese Caches sind kein Qualitätsnachweis. Die Produktionsimages
+irgendwann grün“. Getrennte GHA-Layercaches für Backend, Frontend und Landing beschleunigen Docker-Builds; `pull: true` löst Basisimages aktuell auf. Diese Caches sind kein Qualitätsnachweis. Die Produktionsimages
 bauen ihre Pakete innerhalb der jeweiligen Containerumgebung erneut: Ein lokales
 Next-Artefakt in das Alpine-Image zu kopieren, ohne Toolchain-/Plattformbindung,
 wäre keine sichere Optimierung. Qualitätsprüfungen und Image-Erstellung werden

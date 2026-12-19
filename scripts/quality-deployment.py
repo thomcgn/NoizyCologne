@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Authorize deployments from immutable commits and actual FULL job results.
 
-Only a completed CI push on main can be reused. PR runs report the PR head in
-the Actions API although the workflow tests a merge commit; they are deliberately
-ineligible. Manual deployments without reusable CI must complete their own FULL
-job. No downloaded artifact or build cache is an authorization credential.
+Only a completed CI push on main can authorize CI-based deployment. It must
+contain actual FULL or independently verifiable proof of a real PR FULL on
+the identical merge tree and parents. PR head SHAs alone are not proof.
+Manual deployments without reusable CI complete their own FULL job. No
+downloaded artifact or build cache is an authorization credential.
 """
 
 import argparse
@@ -22,7 +23,10 @@ CI_PATH = '.github/workflows/ci.yml'
 DEPLOY_PATH = '.github/workflows/ghcr.yml'
 FULL_JOB = 'Full validation / Full validation'
 REQUIRED_CHECK = 'Full quality gate'
-FULL_STEPS = ('Verify checked out commit', 'Full quality gate', 'Validate Caddy configuration')
+FULL_STEPS = ('Verify checked out commit', 'Full quality gate', 'Validate Caddy configuration',
+              'Validate Caddy security headers')
+EVIDENCE_PATTERN = re.compile(r'FULL tested ([0-9a-f]{40}) ([0-9a-f]{40})')
+REUSE_PATTERN = re.compile(r'Reuse FULL ([1-9][0-9]*) ([1-9][0-9]*)')
 
 # The guard job translates only this exact exit code into a clean skip. Every
 # other error stays blocking and must never authorize or silently skip a deploy.
@@ -115,8 +119,11 @@ class DeploymentGuard:
         positive_id(run.get('id'))
         positive_id(run.get('run_attempt'))
 
-    def latest_ci_run(self, sha):
-        query = urllib.parse.urlencode({'branch': 'main', 'event': 'push', 'head_sha': sha})
+    def latest_ci_run(self, sha, event='push'):
+        filters = {'event': event, 'head_sha': sha}
+        if event == 'push':
+            filters['branch'] = 'main'
+        query = urllib.parse.urlencode(filters)
         runs = self.client.collection(f'actions/workflows/ci.yml/runs?{query}', 'workflow_runs')
         if not runs:
             return None
@@ -126,9 +133,24 @@ class DeploymentGuard:
         # queued/failed run and must not take precedence over that newer run.
         return max(runs, key=lambda run: (run.get('created_at', ''), run.get('id', 0)))
 
-    def full_job(self, run, require_check):
-        jobs = self.client.collection(
+    def jobs(self, run):
+        return self.client.collection(
             f'actions/runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs', 'jobs')
+
+    @staticmethod
+    def successful_job(job, run):
+        return (job.get('run_id') == run['id'] and job.get('head_sha') == run['head_sha']
+                and job.get('status') == 'completed' and job.get('conclusion') == 'success')
+
+    @staticmethod
+    def successful_step(job, name):
+        steps = [step for step in job.get('steps', []) if step.get('name') == name]
+        return (len(steps) == 1 and steps[0].get('status') == 'completed'
+                and steps[0].get('conclusion') == 'success')
+
+    def full_job(self, run, require_check, jobs=None):
+        if jobs is None:
+            jobs = self.jobs(run)
         full = [job for job in jobs if job.get('name') == FULL_JOB]
         require(len(full) == 1, 'The run has no unique real FULL validation job')
         job = full[0]
@@ -137,15 +159,94 @@ class DeploymentGuard:
         require(job.get('status') == 'completed' and job.get('conclusion') == 'success',
                 'FULL validation did not complete successfully')
         for name in FULL_STEPS:
-            steps = [step for step in job.get('steps', []) if step.get('name') == name]
-            require(len(steps) == 1 and steps[0].get('status') == 'completed'
-                    and steps[0].get('conclusion') == 'success',
+            require(self.successful_step(job, name),
                     f'The required FULL step did not succeed: {name}')
         if require_check:
-            checks = [job for job in jobs if job.get('name') == REQUIRED_CHECK]
-            require(len(checks) == 1 and checks[0].get('status') == 'completed'
-                    and checks[0].get('conclusion') == 'success',
-                    'The required Full quality gate check did not succeed')
+            self.required_check(jobs)
+
+    @staticmethod
+    def required_check(jobs):
+        checks = [job for job in jobs if job.get('name') == REQUIRED_CHECK]
+        require(len(checks) == 1 and checks[0].get('status') == 'completed'
+                and checks[0].get('conclusion') == 'success',
+                'The required Full quality gate check did not succeed')
+
+    def merge_identity(self, sha):
+        commit = self.client.get(f'git/commits/{commit_sha(sha)}')
+        require(commit.get('sha') == sha, 'Unexpected Git commit identity')
+        parents = commit.get('parents', [])
+        require(len(parents) == 2, 'Only ordinary two-parent merges can reuse PR FULL')
+        return (commit_sha(commit.get('tree', {}).get('sha')),
+                tuple(commit_sha(parent.get('sha')) for parent in parents))
+
+    def verify_pr_full(self, sha, run_id, attempt):
+        """Revalidate actual PR FULL and recorded checkout against the accepted merge."""
+        tree, parents = self.merge_identity(sha)
+        head = parents[1]
+        run_id, attempt = positive_id(run_id), positive_id(attempt)
+        latest = self.latest_ci_run(head, event='pull_request')
+        require(latest is not None and latest.get('id') == run_id
+                and latest.get('run_attempt') == attempt,
+                'The selected PR proof is not the latest attempt')
+        run = self.client.get(f'actions/runs/{run_id}')
+        self.identity(run, head, CI_PATH, 'pull_request')
+        require(run.get('workflow_id') == self.workflow_id(CI_PATH), 'Unexpected PR CI workflow ID')
+        require(run.get('id') == run_id and run.get('run_attempt') == attempt
+                and run.get('status') == 'completed' and run.get('conclusion') == 'success',
+                'PR CI is missing, running, rerun or unsuccessful')
+        jobs = self.jobs(run)
+        self.full_job(run, require_check=True, jobs=jobs)
+        evidence = [(job, EVIDENCE_PATTERN.fullmatch(job.get('name', ''))) for job in jobs
+                    if job.get('name', '').startswith('FULL tested ')]
+        require(len(evidence) == 1 and evidence[0][1] is not None,
+                'PR CI did not record a unique actual tested merge')
+        job, match = evidence[0]
+        require(self.successful_job(job, run)
+                and self.successful_step(job, 'Record actual tested merge commit and tree'),
+                'PR checkout evidence did not succeed')
+        tested_sha, tested_tree = match.groups()
+        require(tested_tree == tree and self.merge_identity(tested_sha) == (tree, parents),
+                'PR tested merge tree or parents differ from the accepted merge')
+        fresh = self.client.get(f'actions/runs/{run_id}')
+        latest = self.latest_ci_run(head, event='pull_request')
+        require(fresh.get('id') == run_id and fresh.get('head_sha') == head
+                and fresh.get('run_attempt') == attempt and fresh.get('status') == 'completed'
+                and fresh.get('conclusion') == 'success' and latest is not None
+                and latest.get('id') == run_id and latest.get('run_attempt') == attempt,
+                'PR CI changed while its proof was verified')
+
+    def plan_reuse(self, sha):
+        """An absent, malformed or stale proof causes a real FULL, never approval."""
+        try:
+            _, parents = self.merge_identity(sha)
+            latest = self.latest_ci_run(parents[1], event='pull_request')
+            if latest is not None:
+                self.verify_pr_full(sha, latest.get('id'), latest.get('run_attempt'))
+                return {'run_id': str(latest['id']), 'attempt': str(latest['run_attempt'])}
+        except (Unqualified, KeyError, TypeError, ValueError, AttributeError) as error:
+            print(f'[CI] No reusable FULL: {error}')
+        return {}
+
+    def ci_full_or_reuse(self, run):
+        jobs = self.jobs(run)
+        self.required_check(jobs)
+        reuse = [job for job in jobs if job.get('name', '').startswith('Reuse FULL ')]
+        # GitHub reports the inactive alternative as skipped, or may omit it.
+        active = [job for job in reuse if job.get('conclusion') != 'skipped']
+        if not active:
+            self.full_job(run, require_check=False, jobs=jobs)
+            return
+        require(len(active) == 1 and len(reuse) == 1, 'No unique reused FULL proof')
+        full = [job for job in jobs if job.get('name') == FULL_JOB]
+        require(not full or (len(full) == 1 and full[0].get('status') == 'completed'
+                             and full[0].get('conclusion') == 'skipped'),
+                'A real FULL and reused proof must not conflict')
+        job = active[0]
+        match = REUSE_PATTERN.fullmatch(job.get('name', ''))
+        require(match is not None and self.successful_job(job, run)
+                and self.successful_step(job, 'Verify identical PR FULL proof'),
+                'The main CI reuse job did not verify a unique PR FULL proof')
+        self.verify_pr_full(run['head_sha'], int(match[1]), int(match[2]))
 
     def current_main(self, sha):
         reference = self.client.get('git/ref/heads/main')
@@ -176,7 +277,7 @@ class DeploymentGuard:
         require(run.get('id') == run_id and run.get('run_attempt') == attempt and run.get('status') == 'completed'
                 and run.get('conclusion') == 'success',
                 'CI is missing, running, rerun or unsuccessful')
-        self.full_job(run, require_check=True)
+        self.ci_full_or_reuse(run)
         # Re-read after jobs: a newly requested rerun must not inherit old jobs.
         fresh = self.client.get(f'actions/runs/{run_id}')
         require(fresh.get('id') == run_id and fresh.get('head_sha') == sha
@@ -227,12 +328,27 @@ class DeploymentGuard:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('plan', 'verify', 'check-current'))
+    parser.add_argument('command', choices=('plan', 'verify', 'check-current', 'plan-reuse', 'verify-reuse'))
     args = parser.parse_args()
     try:
         client = GitHub(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_TOKEN'],
                         os.environ.get('GITHUB_API_URL', 'https://api.github.com'))
         guard = DeploymentGuard(client, int(os.environ['GITHUB_RUN_ID']), int(os.environ['GITHUB_RUN_ATTEMPT']))
+        if args.command in ('plan-reuse', 'verify-reuse'):
+            require(os.environ['GITHUB_EVENT_NAME'] == 'push' and os.environ['GITHUB_REF'] == 'refs/heads/main',
+                    'PR FULL may only be reused by main push CI')
+            sha = commit_sha(os.environ['GITHUB_SHA'])
+            if args.command == 'plan-reuse':
+                proof = guard.plan_reuse(sha)
+                with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                    for key, value in proof.items():
+                        print(f'{key}={value}', file=output)
+                print('Reuse identical PR FULL' if proof else 'Run actual FULL')
+            else:
+                guard.verify_pr_full(sha, int(os.environ['QUALITY_PROOF_RUN_ID']),
+                                     int(os.environ['QUALITY_PROOF_ATTEMPT']))
+                print(f'Identical PR FULL verified for main commit {sha}')
+            return 0
         if args.command == 'check-current':
             event_name = os.environ['GITHUB_EVENT_NAME']
             if event_name == 'workflow_dispatch':

@@ -93,7 +93,7 @@
 4. Keine erfundenen Veranstaltungsdaten. Unklare Flyer-Felder bleiben offen und blockieren nötigenfalls die Freigabe.
 5. Secrets niemals in Git, Screenshots, Tickets oder Browser-Logs.
 6. Jede Workflow-Regel wird über `PublishEligibilityService` **serverseitig** erzwungen. Ein Frontend-Schalter allein ist keine Sicherheit.
-7. **Git-Konvention:** Lokal entwickeln → betroffene Prüfungen und QUICK erfolgreich ausführen → committen → freigegebenen Arbeitsbranch pushen. Vor Merge und Deployment ist FULL für den exakten Commit verpflichtend; siehe Kapitel 25. Ein Push auf `main` startet automatisch Tests, Docker-Build, GHCR, Deploy und Smoke-Test und erfordert deshalb einen entsprechenden Deployment-Auftrag. Andere Branches gehen nicht direkt live; die Referenzkonfiguration in Kapitel 19 ist kein zusätzliches Approval-Gate des tatsächlich vorhandenen Workflows.
+7. **Git-Konvention:** Lokal entwickeln → betroffene Prüfungen und QUICK erfolgreich ausführen → committen → freigegebenen Arbeitsbranch pushen. Vor Merge ist echtes FULL verpflichtend; vor Deployment FULL oder verifizierter identischer PR-Merge-Tree; siehe Kapitel 25. Ein Push auf `main` startet automatisch Tests, Docker-Build, GHCR, Deploy und Smoke-Test und erfordert deshalb einen entsprechenden Deployment-Auftrag. Andere Branches gehen nicht direkt live; die Referenzkonfiguration in Kapitel 19 ist kein zusätzliches Approval-Gate des tatsächlich vorhandenen Workflows.
 8. Kein Live-Deploy überspringt Tests; technische Bereitstellung ≠ Freigabe zum Instagram-Posting (`NOIZY_PUBLISH_ENABLED=false`).
 9. Das Dokument bei jeder Anforderungsänderung mit einer Zeile im Änderungsprotokoll aktualisieren.
 
@@ -2131,6 +2131,7 @@ Bei jeder Ergänzung gleichzeitig **Kapitel 3 (Lastenheft), 4 (Pflichtenheft), 5
 
 | Version | Datum | Änderungen |
 |---|---|---|
+| v1.9.4 CI-Wiederverwendung | 19.12.2026 | Tatsächliches PR-FULL bleibt Pflicht; main CI darf den neuesten erfolgreichen Nachweis bei identischem vollständigem Git-Tree und denselben Merge-Eltern wiederverwenden. Bei fehlendem Nachweis tatsächliches FULL, beim Deployment erneute Prüfung. |
 | v1.9.4 Publishing-Infrastruktur und externe Kalenderquelle | 27.11.2026 | Migration V28 (eigenes Schema `publishing`: Jobs mit Idempotenz/Lease, Gate-Ergebnisse, Versuche, Remote-Befunde; keine Tokens) und V29 (`EXTERNAL_CALENDAR` mit `ICS`/`JSON`, ohne erfundene MTC-URL). Serverseitige Gate-Auswertung, idempotenter Job-Store, Graph-API-Adapter mit Fail-Closed-Bean, opt-in Worker und ausschließlich lesende Reconciliation inklusive Tests. Alles bleibt mehrstufig fail-closed (`NOIZY_PUBLISH_ENABLED=false`, Review-Freigaben `false`); kein Live-Posting und kein Meta-PoC. Aktivierung weiterhin NO-GO, siehe [ADR 0001](adr/0001-instagram-publishing-boundary.md). MTC-Live-Extraktion unverändert `BROWSER_PARTIAL`/0 Events. |
 | v1.9.3 Partyreihen-Standardwerte und Discovery-Fortschritt | 06.11.2026 | Nullable Standard-Startzeit und ganzzahliger Eintritt 0–30 €, Pflichtzeit für neue Reihen, Snapshot-Übernahme nur für neue Kalendertermine; relative Beginnangaben bleiben ohne erfundene Uhrzeit. Persistierter Quellen-/Location-Fortschritt mit Fehlerzählung und bestehendem Polling; Arbeitsnachweis: [PARTY-DEFAULTS-DISCOVERY-PROGRESS.md](PARTY-DEFAULTS-DISCOVERY-PROGRESS.md). |
 | v1.9.3 Location-Matching und Kalenderflyer | 06.11.2026 | Eindeutig bestätigte Location-Zuordnungen aus Sonderquellen verwenden den bestehenden Discovery-Import mit unabhängiger ausdrücklicher Quellenfreigabe; Kalenderdetails zeigen Event-Flyer vor Dauerflyer statt Veranstaltungsnotizen. Keine neue Medienverwaltung oder Migration. Arbeitsnachweis: [DISCOVERY-LOCATION-FLYER.md](DISCOVERY-LOCATION-FLYER.md). |
@@ -3257,7 +3258,7 @@ flowchart TD
 
 ## 23.10 Festhaltepunkt für den nächsten Commit
 
-Vor lokalen Commits gelten die gezielten CLI-Prüfungen und QUICK aus Kapitel 25; vor Merge und Deployment FULL für den exakten Commit. Nicht erreichbare Live-IDE-Diagnosen werden ausdrücklich benannt. Commit- und Pushstatus werden aus Git geprüft und im Abschluss gemeldet; diese Spezifikation behauptet keinen bereits erfolgten Push oder eine Produktionsabnahme. Das [Team-Handbuch](TEAM-HANDBUCH.md) ergänzt diese Referenz um verständliche Bedienabläufe und ändert keine fachlichen Anforderungen.
+Vor lokalen Commits gelten die gezielten CLI-Prüfungen und QUICK aus Kapitel 25; vor Merge echtes FULL und vor Deployment FULL oder der verifizierte identische PR-Merge-Tree. Nicht erreichbare Live-IDE-Diagnosen werden ausdrücklich benannt. Commit- und Pushstatus werden aus Git geprüft und im Abschluss gemeldet; diese Spezifikation behauptet keinen bereits erfolgten Push oder eine Produktionsabnahme. Das [Team-Handbuch](TEAM-HANDBUCH.md) ergänzt diese Referenz um verständliche Bedienabläufe und ändert keine fachlichen Anforderungen.
 
 ## 23.11 Offline-OCR 2.0 – verbindliche Betriebsgrenzen
 
@@ -3672,15 +3673,16 @@ Problemeintrag einschließlich INFO blockiert; fehlende/kaputte Berichte ebenso.
 Testdatenbanken sind kurzlebige Container mit zufälligem Loopback-Port ohne
 Bestandsvolumes. Entwicklung und Produktion bleiben unangetastet.
 
-Feature-Pushes laufen über QUICK, PRs und main-Pushes über FULL. Der eindeutige
-Pflichtcheck **Full quality gate** verlangt ausdrücklich den Erfolg der gesamten
-wiederverwendbaren Validierung einschließlich Caddy. GHCR startet automatisch nach
-einem erfolgreichen main-CI-Push-Lauf und übernimmt dessen nachgeprüfte exakte SHA.
-Ein anderer, laufender, fehlgeschlagener oder übersprungener Lauf reicht nicht.
-Manuell wird ein identischer vertrauenswürdiger Nachweis wiederverwendet oder FULL
-ausgeführt. PR-Merge-SHA und main-SHA sind getrennt zu behandeln. Smoke-Tests und
-Rollback bleiben erhalten; es gibt keinen zweiten parallelen FULL-Lauf in GHCR
-für bereits erfolgreich geprüftes main.
+Feature-Pushes laufen über QUICK, PRs über tatsächliches FULL. Seit 19.12.2026
+darf main CI das erfolgreiche, aktuelle PR-FULL bei demselben gesamten Git-Tree
+und denselben geordneten Merge-Eltern verifiziert wiederverwenden; andernfalls
+läuft FULL erneut. Der eindeutige Pflichtcheck **Full quality gate** verlangt
+tatsächliches FULL oder den nachgewiesenen Wiederverwendungsjob einschließlich
+Caddy-Prüfungen im ursprünglichen Lauf. GHCR prüft bei Wiederverwendung den
+ursprünglichen PR-Nachweis erneut und übernimmt die exakte main-Ziel-SHA.
+Unvollständige, fremde oder fehlgeschlagene Nachweise berechtigen nicht zum
+Deploy. Smoke-Tests, Rollback und manuelle FULL-Fallbacks bleiben erhalten.
+Details in [QUALITY.md](QUALITY.md).
 
 **Abweichender Schutz-Nachweis:** Die versionierte Vorlage, der vorbereitete
 lesende Prüfer und das im Audit beschriebene aktive Ruleset (ID 26688192,
@@ -3970,8 +3972,8 @@ verwendet das bestehende Katalogmatching, keinen neuen lernenden Matcher.
 
 Arbeitsphasen, Regressionen und tatsächliche Prüfungen:
 [DISCOVERY-RECOGNITION.md](DISCOVERY-RECOGNITION.md). Keine Datenmigration und kein
-Produktions-/Instagram-Schreibvorgang. Fachliche Abnahme und CI-FULL für den exakt
-akzeptierten Commit bleiben vor Integration erforderlich.
+Produktions-/Instagram-Schreibvorgang. Fachliche Abnahme und tatsächliches CI-FULL für den PR-Merge-Commit bleiben
+vor Integration erforderlich.
 
 
 # 33. Discovery-Location-Zuordnung und Kalenderflyer (06.11.2026)
