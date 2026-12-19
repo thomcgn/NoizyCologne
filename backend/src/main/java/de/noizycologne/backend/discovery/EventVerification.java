@@ -9,7 +9,7 @@ import java.util.*;
 /** Quality of the extracted occurrence, independent of series identity and lifecycle. */
 public final class EventVerification {
     private EventVerification() { }
-    public record Result(String status,List<@NonNull String> reasons,@Nullable LocalDate date) {
+    public record Result(String status,List<@NonNull String> reasons,@Nullable LocalDate date,List<@NonNull String> startTimes) {
         public boolean sufficient() { return status.equals("VERIFIED"); }
         public boolean conflicting() { return status.equals("CONFLICTING_DATA"); }
     }
@@ -40,9 +40,13 @@ public final class EventVerification {
                 || state.matches(".*\\bfreitag (oder|und) samstag\\b.*"))
             speculative.add("Terminangaben sind vorläufig oder nicht zuverlässig interpretierbar");
         LocalDate day=days.size()==1 ? days.iterator().next() : null;
-        if (!conflicts.isEmpty()) return new Result("CONFLICTING_DATA",List.copyOf(conflicts),day);
-        if (!missing.isEmpty()) return new Result("MISSING_DATA",missing.stream().distinct().toList(),day);
-        if (!speculative.isEmpty()) return new Result("SPECULATIVE",List.copyOf(speculative),day);
-        return new Result("VERIFIED",List.of("Veranstaltungstitel und eindeutiger Starttag sind auswertbar"),day);
+        List<@NonNull String> startTimes=new ArrayList<>();
+        for (var time:times.stream().sorted().toList()) startTimes.add(Objects.requireNonNull(time.toString()));
+        if (!conflicts.isEmpty()) return new Result("CONFLICTING_DATA",List.copyOf(conflicts),day,List.copyOf(startTimes));
+        if (!missing.isEmpty()) return new Result("MISSING_DATA",missing.stream().distinct().toList(),day,List.copyOf(startTimes));
+        if (!speculative.isEmpty()) return new Result("SPECULATIVE",List.copyOf(speculative),day,List.copyOf(startTimes));
+        return new Result("VERIFIED",List.of(startTimes.isEmpty()
+            ? "Veranstaltungstitel und eindeutiger Starttag sind auswertbar; Uhrzeit nicht belegt"
+            : "Veranstaltungstitel, Starttag und Startzeit sind auswertbar"),day,List.copyOf(startTimes));
     }
 }

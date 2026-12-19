@@ -76,14 +76,18 @@ public final class EventCalendarAppAdapter {
         List<@NonNull String> starts=new ArrayList<>();
         String state="";
         LocalDateTime local;
+        ZoneId zone;
         try {
-            var zone=ZoneId.of(timezone);
+            zone=ZoneId.of(timezone);
             var utc=Instant.ofEpochSecond(Long.parseLong(entry.path("utcStartTime").toString()));
             local=LocalDateTime.parse(rawTime);
             var zoned=utc.atZone(zone);
             boolean allDay=entry.path("isAllDayEvent").asBoolean(false);
             starts.add(Objects.requireNonNull(allDay ? local.toLocalDate().toString() : utc.toString()));
-            if (!local.equals(zoned.toLocalDateTime())) state+=" SOURCE_CONFLICT: UTC und lokale Kalenderzeit widersprechen sich";
+            if (!local.equals(zoned.toLocalDateTime())) {
+                state+=" SOURCE_CONFLICT: UTC und lokale Kalenderzeit widersprechen sich";
+                if (!allDay) addAlternative(starts,local,zone);
+            }
             if (!BERLIN.equals(zone)) state+=" SPECULATIVE_TIMEZONE";
         } catch (DateTimeException | NumberFormatException invalid) { return null; }
 
@@ -102,7 +106,7 @@ public final class EventCalendarAppAdapter {
                     var stated=LocalTime.of(Integer.parseInt(match.group(1)),match.group(2)==null ? 0 : Integer.parseInt(match.group(2)));
                     if (!local.toLocalTime().equals(stated)) {
                         state+=" SOURCE_CONFLICT: Beginn laut Beschreibung "+stated;
-                        break;
+                        addAlternative(starts,local.toLocalDate().atTime(stated),zone);
                     }
                 } catch (DateTimeException | NumberFormatException ignored) {
                     state+=" SOURCE_CONFLICT: ungültige Startzeit in Beschreibung";
@@ -116,6 +120,15 @@ public final class EventCalendarAppAdapter {
                 +(image.isBlank() ? "" : "\nFlyer (Bild): "+image);
         return new EventExtractor.Event(identity,clip(title,500),source.toString(),List.copyOf(starts),clip(evidence,8000),
             state.strip(),text(entry,"venueName"),EventPlace.empty());
+    }
+
+    /** Preserve each explicit alternative instead of writing one disputed start as if confirmed.
+     * Do not silently shift a nonexistent local time across a DST gap. */
+    private static void addAlternative(List<@NonNull String> starts,LocalDateTime local,ZoneId zone) {
+        for (var offset:zone.getRules().getValidOffsets(local)) {
+            String alternative=Objects.requireNonNull(local.atOffset(offset).toInstant().toString());
+            if (!starts.contains(alternative)) starts.add(alternative);
+        }
     }
 
     private static String identifier(JsonNode node,String key) {

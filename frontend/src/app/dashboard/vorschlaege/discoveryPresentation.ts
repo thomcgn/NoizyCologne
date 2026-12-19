@@ -51,6 +51,21 @@ export function displayDate(value: string | null) {
   return value ? new Date(`${value}T12:00:00Z`).toLocaleDateString("de-DE", { day: "2-digit", month: "long", year: "numeric", timeZone: "Europe/Berlin" }) : "Datum noch offen";
 }
 
+/** API times are Europe/Berlin local wall times, not browser-local timestamps. */
+export function candidateStartTime(candidate: Candidate) {
+  const verification = candidate.assessment?.verification;
+  const raw = verification?.startTimes ?? (candidate.start_time ? [candidate.start_time] : []);
+  const times = [...new Set(raw.filter(time => /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(time)).map(time => time.slice(0, 5)))].sort();
+  if (!times.length) return "Uhrzeit nicht belegt";
+  if (times.length > 1) return `${times.join(" / ")} Uhr – widersprüchlich`;
+  const uncertain = verification?.status === "CONFLICTING_DATA" || verification?.status === "SPECULATIVE" || verification?.status === "MISSING_DATA";
+  return `${times[0]} Uhr${uncertain ? " – Termin prüfen" : ""}`;
+}
+
+export function displayCandidateDate(candidate: Candidate) {
+  return `${displayDate(candidate.event_date)} · ${candidateStartTime(candidate)}`;
+}
+
 export function genreMatchLabel(candidate: Candidate) {
   const coverage=candidate.genreCoverage;
   if (!coverage || coverage.total === 0 || coverage.basis === "MISSING") return "Keine Genreangaben";

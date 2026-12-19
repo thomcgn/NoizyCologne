@@ -500,6 +500,26 @@ test('Discovery search, sorting, genre filter and persisted card view preserve t
   assert.equal(calls.filter(call => call.method === 'PUT' || call.method === 'POST').length, 0);
 });
 
+test('date and interpreted start times are visible in discovery list, cards and review without inventing unknown times', async () => {
+  const valid = candidate({id: 'valid', title: 'Trash', event_date: '2026-12-25', start_time: '22:00:00',
+    assessment: assessment({verification: {status: 'VERIFIED', date: '2026-12-25', reasons: [], startTimes: ['22:00']}})});
+  const conflict = candidate({id: 'conflict', title: 'Ladies', event_date: '2026-12-26', start_time: null,
+    assessment: assessment({verification: {status: 'CONFLICTING_DATA', date: '2026-12-26', reasons: ['Widersprüchliche Startzeiten'], startTimes: ['14:00', '22:00']}})});
+  await mount([valid, conflict, candidate({id: 'legacy', title: 'Legacy', start_time: '23:00:00'}), candidate({id: 'unknown', title: 'Unbekannt', start_time: null})]);
+  const section = document.querySelector('section[aria-label="Prüfbedarf"]');
+  const row = id => section.querySelector(`[data-record-id="${id}"]`);
+  assert.match(row('valid').textContent, /25. Dezember 2026 · 22:00 Uhr/);
+  assert.match(row('conflict').textContent, /26. Dezember 2026 · 14:00 \/ 22:00 Uhr – widersprüchlich/);
+  assert.match(row('legacy').textContent, /23:00 Uhr/);
+  assert.match(row('unknown').textContent, /Uhrzeit nicht belegt/);
+  await settle(() => button('Karten', section).click());
+  assert.match(row('valid').textContent, /22:00 Uhr/);
+  assert.match(row('conflict').textContent, /14:00 \/ 22:00 Uhr – widersprüchlich/);
+  await settle(() => button('Veranstaltung prüfen', row('conflict')).click());
+  assert.match(dialog().textContent, /Termin: 26. Dezember 2026 · 14:00 \/ 22:00 Uhr – widersprüchlich/);
+  assert.equal(calls.filter(call => call.method === 'PUT' || call.method === 'POST').length, 0);
+});
+
 test('Discovery drawer protects unsaved input on Escape and close, then restores its trigger', async () => {
   await mount(candidate());
   const trigger = document.querySelector('[data-record-open]');
