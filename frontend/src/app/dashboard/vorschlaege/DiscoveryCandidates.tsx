@@ -1,7 +1,7 @@
 import { useState } from "react";
 import DataCollection, { type CollectionColumn } from "../DataCollection";
 import type { Candidate } from "./discoveryTypes";
-import { displayDate, genreMatchLabel, reviewReason, sourceLink, sourceName } from "./discoveryPresentation";
+import { displayCandidateDate, genreMatchLabel, reviewReason, sourceLink, sourceName } from "./discoveryPresentation";
 
 export default function DiscoveryCandidates({ title, description, candidates, kind, loading, unavailable = false, busy, onReview, onReject }: {
   title: string; description: string; candidates: Candidate[]; kind: "new" | "review" | "ready";
@@ -15,7 +15,7 @@ export default function DiscoveryCandidates({ title, description, candidates, ki
   const columns: CollectionColumn<Candidate>[] = [
     {key: "title", label: "Partyreihe", sortValue: candidate => candidate.title, render: candidate => <strong>{candidate.title}</strong>},
     {key: "venue", label: "Location", sortValue: candidate => candidate.venue_name, render: candidate => candidate.venue_name},
-    {key: "date", label: "Termin", sortValue: candidate => candidate.event_date ?? "9999", render: candidate => displayDate(candidate.event_date)},
+    {key: "date", label: "Termin", sortValue: candidate => candidate.event_date ?? "9999", render: candidate => displayCandidateDate(candidate)},
     {key: "genres", label: "Genres", render: candidate => <div className="cc-tags" aria-label={candidate.genreCoverage?.basis === "STANDARD" ? "Standardgenres der bekannten Partyreihe" : "Genres aus Veranstaltungsquelle"}>{displayedGenres(candidate).map(name => <span key={name}>{name}</span>)}{!displayedGenres(candidate).length && "Keine Genreangaben"}</div>},
     {key: "match", label: "Genre-Match", sortValue: candidate => candidate.genreCoverage?.percent ?? -1, render: candidate => genreMatchLabel(candidate)},
     {key: "source", label: "Quelle", render: candidate => <a className="cc-source-link" href={sourceLink(candidate.source_url)} target="_blank" rel="noreferrer">{sourceName(candidate.source_url)} ↗</a>},
@@ -24,7 +24,7 @@ export default function DiscoveryCandidates({ title, description, candidates, ki
   function card(candidate: Candidate) {return <article className="discovery-card">
       <div className="discovery-card-top"><span className={`discovery-badge ${kind === "new" ? "discovery-badge-accent" : ""}`}>{kind === "new" ? "Neue Partyreihe" : kind === "ready" ? "Bekannte Partyreihe" : "Klärung nötig"}</span>{candidate.genreCoverage && <span className="discovery-match">{genreMatchLabel(candidate)} Genre-Match</span>}</div>
       <h3>{candidate.title}</h3>
-      <p className="discovery-location">{candidate.venue_name}</p><p className="discovery-date">{displayDate(candidate.event_date)}</p>
+      <p className="discovery-location">{candidate.venue_name}</p><p className="discovery-date">{displayCandidateDate(candidate)}</p>
       {kind === "new" && <div className="discovery-genres" aria-label="Erkannte Genres">{displayedGenres(candidate).map(name => <span key={name}>{name}</span>)}</div>}
       {kind === "review" && <><p className="discovery-review-reason">{reviewReason(candidate)}</p>{candidate.assessment?.recognition.parties.length ? <ul className="discovery-recognized">{candidate.assessment.recognition.parties.map(party => <li key={party.id}>{party.name}</li>)}</ul> : null}</>}
       <div className="discovery-card-footer"><a href={sourceLink(candidate.source_url)} target="_blank" rel="noreferrer">{sourceName(candidate.source_url)} ↗</a><div className="cc-inline-actions"><button disabled={busy} className={`discovery-button ${kind === "new" ? "discovery-button-primary" : ""}`} onClick={() => onReview(candidate)}>{actionLabel}</button>{onReject && <button type="button" disabled={busy} className="cc-button cc-button-danger" onClick={()=>onReject(candidate)}>Ablehnung vormerken</button>}</div></div>

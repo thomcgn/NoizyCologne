@@ -527,5 +527,12 @@ behauptet. Die bestehenden Party-/Genre-/Quellenfreigabe- und
 Änderungsprüfungen bleiben wirksam. In der geprüften Live-Antwort widersprach
 bei einer Veranstaltung die Uhrzeit 14:00 der Beschreibung „Ab 22 Uhr“;
 explizite Startkonflikte werden als `SOURCE_CONFLICT` gekennzeichnet.
+Die widersprüchlichen Startzeiten bleiben einzeln im Rohbefund erhalten; die
+Terminprüfung liefert die möglichen Uhrzeiten als lokale Berlin-Zeiten.
+Vorschlagsliste, Kartenansicht und Prüfdialog zeigen Datum und Beginn an.
+Unbekannte Uhrzeiten werden nicht als 00:00 dargestellt. Unterprogramm- und
+Endzeiten werden nicht als eigentlicher Veranstaltungsbeginn ausgelegt.
+Bereits gespeicherte Widget-Befunde erhalten die zusätzlichen Zeitoptionen
+beim nächsten Scan; keine redaktionellen oder Kalenderdaten werden überschrieben.
 Bild-URLs werden nur als Beleg gespeichert, nicht automatisch heruntergeladen
 oder veröffentlicht. Keine Produktivkonfiguration wird automatisch verändert.

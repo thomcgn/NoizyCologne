@@ -48,6 +48,7 @@ class EventCalendarAppAdapterTests {
             assertThat(EventNormalizer.time(event.starts().getFirst())).isEqualTo(LocalTime.of(22,0));
             assertThat(event.evidence()).contains("Rock & Indie","https://images.example.org/flyer.png","https://images.example.org/large.jpg");
             assertThat(EventVerification.assess(event,"").sufficient()).isTrue();
+            assertThat(EventVerification.assess(event,"").startTimes()).containsExactly("22:00");
         });
         assertThat(new EventExtractor().extract(new EventPageFetcher.Page(SOURCE,feed(EVENT),"application/json"),
             EventExtractor.Profile.defaults())).isEqualTo(parsed.extraction());
@@ -58,15 +59,31 @@ class EventCalendarAppAdapterTests {
         for (String eventBody:new String[] {EVENT.replace("Ab 22 Uhr","Ab 14 Uhr"),
                 EVENT.replace("2026-12-25T22:00:00","2026-12-25T14:00:00")}) {
             var parsed=EventCalendarAppAdapter.parse(feed(eventBody),SOURCE);
-            assertThat(parsed.extraction().events()).singleElement().satisfies(event ->
-                assertThat(EventVerification.assess(event,"").status()).isEqualTo("CONFLICTING_DATA"));
+            assertThat(parsed.extraction().events()).singleElement().satisfies(event -> {
+                var verification=EventVerification.assess(event,"");
+                assertThat(verification.status()).isEqualTo("CONFLICTING_DATA");
+                assertThat(verification.startTimes()).containsExactly("14:00","22:00");
+                assertThat(event.starts()).hasSize(2);
+            });
         }
     }
 
     @Test void subeventTimeIsNotMistakenForThePartyStart() {
         var parsed=EventCalendarAppAdapter.parse(feed(EVENT.replace("Ab 22 Uhr","Drag Show ab 23:30 Uhr")),SOURCE);
         assertThat(parsed.extraction().events()).singleElement().satisfies(event ->
-            assertThat(EventVerification.assess(event,"").sufficient()).isTrue());
+            {
+                var verification=EventVerification.assess(event,"");
+                assertThat(verification.sufficient()).isTrue();
+                assertThat(verification.startTimes()).containsExactly("22:00");
+            });
+    }
+
+    @Test void summerTimeAndAllDayRemainDistinctFromMidnight() {
+        var summer=EVENT.replace("1798232400","1787688000").replace("2026-12-25T22:00:00","2026-08-25T22:00:00");
+        assertThat(EventCalendarAppAdapter.parse(feed(summer),SOURCE).extraction().events()).singleElement().satisfies(event ->
+            assertThat(EventVerification.assess(event,"").startTimes()).containsExactly("22:00"));
+        assertThat(EventCalendarAppAdapter.parse(feed(EVENT.replace("\"isAllDayEvent\":false","\"isAllDayEvent\":true")),SOURCE)
+            .extraction().events()).singleElement().satisfies(event -> assertThat(EventVerification.assess(event,"").startTimes()).isEmpty());
     }
 
     @Test void foreignOrUnsafeSourcesAndImageReferencesDoNotBecomeTrusted() {

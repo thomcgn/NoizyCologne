@@ -10,7 +10,7 @@ import { type RecurrenceRule, useCatalog } from "../CatalogProvider";
 import { SourceEvidence } from "../SourceOverview";
 import CandidateAssessment from "./CandidateAssessment";
 import { discoveryApi as api } from "./discoveryApi";
-import { canApprovePortfolio, sourceLink } from "./discoveryPresentation";
+import { canApprovePortfolio, displayCandidateDate, sourceLink } from "./discoveryPresentation";
 import type { Candidate } from "./discoveryTypes";
 const field = "mt-1 w-full rounded-lg border border-white/20 bg-neutral-900 p-3";
 const button = "discovery-button";
@@ -115,6 +115,7 @@ export default function CandidateReviewDialog({ candidate, currentCandidate, bus
         {error && <p role="alert" className="text-red-400">{error}</p>}
         {dialogFeedback && <ActionFeedback kind={dialogFeedback.kind}>{dialogFeedback.message}</ActionFeedback>}
         <p>{candidate.venue_name} · {candidate.reason}</p>
+        <p><strong>Termin:</strong> {displayCandidateDate(currentCandidate ?? candidate)}</p>
         <details><summary>Technische Bewertung</summary><p className="text-sm">Entscheidungsursprung: {candidate.decision_origin} · {candidate.matching_class}<br />Regelversion: {candidate.matcher_version} · Bewertet: {candidate.evaluated_at ?? "Noch nicht versioniert"}</p>
         {candidate.automatic_reason && <p className="text-sm">Technische Entscheidung: {candidate.automatic_reason}</p>}</details>
         {currentCandidate?.assessment && <CandidateAssessment assessment={currentCandidate.assessment} detailed />}
