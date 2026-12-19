@@ -80,6 +80,11 @@ public class VenueSourceDiscoveryService {
                 staticPages.putIfAbsent(step.url(),page);
                 if(step.browserPass()) found.removeIf(previous -> previous.url().equals(step.url()) && previous.fetchMethod().equals("HTTP"));
                 List<EventExtractor.@NonNull Event> embeddedEvents=new ArrayList<>();
+                if (EventCalendarAppAdapter.supports(page.url()) && page.contentType().contains("json")) {
+                    var parsed=EventCalendarAppAdapter.parse(page.body(),page.url());
+                    found.add(new Found(page.url(),parsed.extraction(),"HTTP",parsed.diagnostics()));
+                    continue;
+                }
                 var extraction = step.detail()?extractor.extractDetail(page,profile):extractor.extract(page, profile);
                 var portalLinks=independent && !step.detail() && step.depth()<2 ? portalLinks(page,root) : List.<URI>of();
                 if (!portalLinks.isEmpty() && extraction.events().isEmpty())
