@@ -90,7 +90,7 @@ public class EventPageFetcher {
             try { Thread.sleep(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
             var request = new HttpGet(url);
             request.setHeader("User-Agent", "NoizyCologneDiscovery/1.0");
-            request.setHeader("Accept", "text/html, application/ld+json, text/calendar, text/plain");
+            request.setHeader("Accept", "text/html, application/json, application/ld+json, text/calendar, text/plain");
             request.setHeader("Accept-Encoding", "gzip, deflate");
             return client.execute(request, response -> {
                 int code=response.getCode();

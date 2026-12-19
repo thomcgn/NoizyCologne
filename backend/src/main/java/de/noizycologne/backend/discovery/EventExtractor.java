@@ -36,6 +36,8 @@ public class EventExtractor {
     private record HtmlEvent(Element container,Event event,String label) { }
     private final JsonMapper json = JsonMapper.builder().build();
     public Extraction extract(EventPageFetcher.Page page, Profile profile) {
+        if (EventCalendarAppAdapter.supports(page.url()) && page.contentType().contains("json"))
+            return EventCalendarAppAdapter.parse(page.body(),page.url()).extraction();
         List<@org.jspecify.annotations.NonNull Event> events = new ArrayList<>();
         boolean malformed = false;
         if (page.body().contains("BEGIN:VCALENDAR")) return ics(page);

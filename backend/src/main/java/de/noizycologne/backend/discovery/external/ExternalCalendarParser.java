@@ -1,6 +1,7 @@
 package de.noizycologne.backend.discovery.external;
 
 import de.noizycologne.backend.discovery.EventExtractor;
+import de.noizycologne.backend.discovery.EventCalendarAppAdapter;
 import de.noizycologne.backend.discovery.EventNormalizer;
 import de.noizycologne.backend.discovery.EventPageFetcher;
 import org.jspecify.annotations.NonNull;
@@ -32,6 +33,10 @@ public final class ExternalCalendarParser {
         if (!"ICS".equals(format) && !"JSON".equals(format)) return failure("UNSUPPORTED_FORMAT", "Nicht unterstütztes Kalenderformat");
         String text=Objects.requireNonNull(body==null ? "" : body);
         if (text.length()>MAX_BODY_CHARS) return failure("RESPONSE_TOO_LARGE", "Kalenderantwort überschreitet das Größenlimit");
+        if ("JSON".equals(format) && EventCalendarAppAdapter.supports(source)) {
+            var parsed=EventCalendarAppAdapter.parse(text,source);
+            return new Parsed(parsed.extraction(),parsed.diagnostics());
+        }
         return "ICS".equals(format) ? ics(text,source) : json(text,source);
     }
 

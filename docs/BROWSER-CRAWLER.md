@@ -488,3 +488,37 @@ erscheinen drei `EGRESS_DEPRIORITIZED` für Sentry-Telemetrie. `BLOCKED` stieg v
 32-Tunnel-Grenze und die unvollständige Wix-Hydrierung bleiben damit bestehen;
 aus der längeren, kanonisierten URL und der Priorisierung folgt kein
 Extraktionserfolg.
+
+## EventCalendarApp: MTC-Partyprogramm (19.12.2026)
+
+Eine unabhängige lesende Untersuchung der Partyseite `/about` hat den
+Cross-Origin-iFrame auf `filesusr.com` und das EventCalendarApp-Widget
+identifiziert. Der öffentliche JavaScript-Client ruft seine Termine per GET ab.
+Ein GET mit der Crawler-Kennung lieferte HTTP 200 und fünf strukturierte
+Veranstaltungen (Widget-ID 8708, Widget-UUID
+`83861741-2a89-4a1f-a9ff-a4e42331fb92`). Die Rohdaten enthalten
+`summary`, `utcStartTime`, `timezoneStart`, `timezone`, `uuid`,
+`ecaRepeatId`, die Beschreibung sowie Bildreferenzen.
+Dies ist ein Nachweis des öffentlichen Feeds, **kein** produktiver Import
+und kein Nachweis einer erfolgreichen Wix-Hydrierung im Sandbox-Worker.
+
+Nach PR-Abnahme und Deployment kann die Redaktion unter Vorschläge → Quellen
+eine **Location-Zusatzquelle für MTC** anlegen:
+
+- URL: `https://api.eventcalendarapp.com/events?id=8708&widgetUuid=83861741-2a89-4a1f-a9ff-a4e42331fb92`
+- Quellenart: CUSTOM (extern), aktiviert; HTML-Selektoren leer lassen.
+- Automatische Übernahme erst nach ausdrücklicher redaktioneller Freigabe.
+- Alternativ lässt sich dieselbe URL an einer bewussten Location-Konfiguration
+  als Programm-URL hinterlegen. Die PARTY-Website bleibt als Referenz bestehen.
+
+Der EventCalendarApp-Adapter wird für den öffentlichen Provider-Endpunkt
+automatisch erkannt, nicht anhand eines Clubnamens oder Widget-IDs.
+Die normale HTTP-Discovery verarbeitet den Feed ohne Chromium unter den
+unveränderten Robots-, DNS-, HTTPS- und Größenlimits. Bei mehrseitigen,
+inkonsistenten oder fehlerhaften Feed-Antworten wird keine Vollständigkeit
+behauptet. Die bestehenden Party-/Genre-/Quellenfreigabe- und
+Änderungsprüfungen bleiben wirksam. In der geprüften Live-Antwort widersprach
+bei einer Veranstaltung die Uhrzeit 14:00 der Beschreibung „Ab 22 Uhr“;
+explizite Startkonflikte werden als `SOURCE_CONFLICT` gekennzeichnet.
+Bild-URLs werden nur als Beleg gespeichert, nicht automatisch heruntergeladen
+oder veröffentlicht. Keine Produktivkonfiguration wird automatisch verändert.
