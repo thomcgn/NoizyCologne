@@ -78,13 +78,15 @@ public class DiscoveryController {
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Vorgang fehlt");
         return DiscoveryProgress.forApi(rows.getFirst());
     }
-    @PostMapping("/onboard") public DiscoveryOnboardingService.Report onboard(@Valid @RequestBody Probe request) throws java.io.IOException {
-        return onboarding.preview(request.url());
+    @PostMapping("/onboard") public DiscoveryOnboardingService.Report onboard(@Valid @RequestBody OnboardingProbe request) throws java.io.IOException {
+        return onboarding.preview(request.url(),request.eventsUrl(),request.venueId());
     }
     public record SourcePreview(@NotBlank @Size(max=100) String previewToken) { }
     @PostMapping("/onboard/{venueId}/sources") public void saveSources(@PathVariable String venueId,@Valid @RequestBody SourcePreview request) {
         onboarding.saveSources(venueId,request.previewToken());
     }
+    public record OnboardingProbe(@NotBlank @Size(max=SafeUrls.MAX_URL_LENGTH) String url,
+        @Size(max=SafeUrls.MAX_URL_LENGTH) String eventsUrl,@Size(max=100) String venueId) { }
     public record Probe(@NotBlank @Size(max=SafeUrls.MAX_URL_LENGTH) String url) { }
     private final java.util.concurrent.Semaphore probeLock=new java.util.concurrent.Semaphore(1);
     @PostMapping("/probe") public List<VenueSourceDiscoveryService.@NonNull Found> probe(@Valid @RequestBody Probe request) throws java.io.IOException {
