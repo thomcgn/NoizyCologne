@@ -602,6 +602,41 @@ test('location onboarding needs only a website, shows browser diagnostics and sa
   assert.ok(!requests.some(request=>request.url.includes('/import')||request.url.includes('/calendar')));
   assert.equal(document.querySelector('[role="dialog"]'),null);
 });
+test('location preview sends the entered programme URL and invalidates a stale response when it changes',async()=>{
+  let finish;
+  const requests=[];
+  await mountLocationOnboarding(async(url,options={})=>{
+    if(url==='/api/v1/discovery/onboard'){
+      requests.push(JSON.parse(options.body));
+      return new Promise(resolve=>{finish=resolve;});
+    }
+    return new Response('[]');
+  },async data=>({...data,id:'new-venue'}));
+  const programme=document.querySelector('[role="dialog"]').querySelectorAll('input[type="url"]')[1];
+  type(programme,'https://api.eventcalendarapp.com/events?id=123&widgetUuid=example');
+  click(button('Website automatisch prüfen'));
+  assert.deepEqual(requests[0],{url:'https://new-club.example/',eventsUrl:programme.value,venueId:null});
+  act(()=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(programme,'https://changed.example/calendar');programme.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>{finish(new Response(JSON.stringify(websiteFixture())));await new Promise(resolve=>setTimeout(resolve,20));});
+  assert.doesNotMatch(document.querySelector('[role="dialog"]').textContent,/12 Veranstaltungen/);
+});
+test('editing a saved location passes its ID to the source preview',async()=>{
+  const requests=[];
+  catalogue={parties:[],venues:[{id:'mtc',name:'MTC',instagram:'',websiteUrl:'https://mtc.example/',eventsUrl:'https://mtc.example/party',discoveryEnabled:true}],actors:[]};
+  globalThis.fetch=async(url,options={})=>{
+    if(url==='/api/v1/discovery/onboard'){
+      requests.push(JSON.parse(options.body));
+      return jsonResponse(websiteFixture());
+    }
+    return jsonResponse([]);
+  };
+  const Page=loadSource(new URL('../src/app/dashboard/portfolio/page.tsx',import.meta.url)).default;
+  await act(async()=>{mount(h(Page,{initialCategory:'locations'}));});
+  click(button('Bearbeiten'));
+  document.querySelector('[role="dialog"] details').open=true;
+  await act(async()=>{button('Website automatisch prüfen').click();await new Promise(resolve=>setTimeout(resolve,20));});
+  assert.deepEqual(requests,[{url:'https://mtc.example/',eventsUrl:'https://mtc.example/party',venueId:'mtc'}]);
+});
 test('late website previews cannot overwrite a changed website, name or focus',async()=>{
   let finish;
   const website=await mountLocationOnboarding(async url=>url==='/api/v1/discovery/onboard'?new Promise(resolve=>{finish=resolve;}):new Response('[]'),async data=>({...data,id:'new-venue'}));

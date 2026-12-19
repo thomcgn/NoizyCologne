@@ -1,6 +1,9 @@
 package de.noizycologne.backend.discovery;
 
 import de.noizycologne.backend.discovery.external.ExternalCalendarParser;
+import de.noizycologne.backend.venue.Venue;
+import de.noizycologne.backend.venue.VenueRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Test;
 
@@ -8,6 +11,9 @@ import java.net.URI;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.Objects;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -107,5 +113,57 @@ class EventCalendarAppAdapterTests {
             assertThat(found.extraction().status()).isEqualTo("ROBOTS_BLOCKED"));
         verify(fetcher,times(1)).fetch(SOURCE);
         verifyNoInteractions(browser);
+    }
+
+    @Test void locationPreviewUsesEnteredOrSavedWidgetInsteadOfWixHomepage() throws Exception {
+        String website="https://club.example/";
+        var fetcher=mock(EventPageFetcher.class);
+        var browser=mock(BrowserPageRenderer.class);
+        var genres=mock(DiscoveryGenreFilter.class);
+        when(genres.terms()).thenReturn(Set.of("Indie"));
+        when(fetcher.robotsAllowed(any(),any())).thenReturn(true);
+        when(fetcher.fetch(SOURCE)).thenReturn(new EventPageFetcher.Page(SOURCE,feed(EVENT),"application/json"));
+        var discovery=new VenueSourceDiscoveryService(fetcher,new EventExtractor(),genres,null,null,browser);
+        var evaluation=mock(DiscoveryEvaluationService.class);
+        when(evaluation.rules()).thenReturn(new DiscoveryEvaluationService.Rules(List.of(),Map.of(),Set.of("Indie")));
+        var store=mock(DiscoveryStore.class);
+        var jdbc=mock(JdbcTemplate.class);
+        when(store.jdbc()).thenReturn(jdbc);
+        var venues=mock(VenueRepository.class);
+        var venue=new Venue("Club","");
+        venue.configureDiscovery(website,"https://club.example/about",true);
+        when(venues.findById("club")).thenAnswer(invocation -> Optional.of(venue));
+        when(jdbc.queryForList("""
+            SELECT url,item_selector,title_selector,date_selector FROM discovery_sources
+            WHERE venue_id=? AND is_seed=true AND enabled=true AND deleted_at IS NULL
+            ORDER BY priority,url LIMIT 8
+            ""","club")).thenReturn(List.of(Map.of("url",SOURCE.toString())));
+        var onboarding=new DiscoveryOnboardingService(discovery,evaluation,store,venues);
+        for (var report:List.of(onboarding.preview(website,SOURCE.toString(),null),
+                onboarding.preview(website,"https://club.example/about","club"))) {
+            assertThat(report.websiteUrl()).isEqualTo(website);
+            assertThat(report.eventCount()).isEqualTo(1);
+            assertThat(report.partyCount()).isEqualTo(1);
+            assertThat(report.incomplete()).isFalse();
+            assertThat(report.sources()).singleElement().satisfies(found -> assertThat(found.url()).isEqualTo(SOURCE));
+        }
+        verify(fetcher,times(2)).fetch(SOURCE);
+        verifyNoInteractions(browser);
+        verify(store,never()).source(anyString(),anyString(),anyString(),anyBoolean());
+    }
+
+    @Test void ordinaryProgrammeUrlIsAlsoUsedByLocationPreview() throws Exception {
+        var discovery=mock(VenueSourceDiscoveryService.class);
+        var evaluation=mock(DiscoveryEvaluationService.class);
+        when(evaluation.rules()).thenReturn(new DiscoveryEvaluationService.Rules(List.of(),Map.of(),Set.of()));
+        var onboarding=new DiscoveryOnboardingService(discovery,evaluation,mock(DiscoveryStore.class),mock(VenueRepository.class));
+        String website="https://club.example/",programme="https://club.example/party";
+        when(discovery.discover(eq(programme),any())).thenReturn(List.of(
+            new VenueSourceDiscoveryService.Found(URI.create(programme),new EventExtractor.Extraction(List.of(),"NO_EVENTS",true))));
+        var report=onboarding.preview(website,programme,null);
+        assertThat(report.websiteUrl()).isEqualTo(website);
+        assertThat(report.incomplete()).isFalse();
+        verify(discovery).discover(eq(programme),any());
+        verifyNoMoreInteractions(discovery);
     }
 }

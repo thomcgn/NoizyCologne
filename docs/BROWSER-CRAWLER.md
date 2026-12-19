@@ -511,6 +511,13 @@ eine **Location-Zusatzquelle für MTC** anlegen:
 - Alternativ lässt sich dieselbe URL an einer bewussten Location-Konfiguration
   als Programm-URL hinterlegen. Die PARTY-Website bleibt als Referenz bestehen.
 
+Die Portfolio-Prüfung übermittelt die Eventübersicht und die Location-ID.
+Bei vorhandener aktivierter EventCalendarApp-Zusatzquelle wird dieser Feed
+statt einer HTML-Übersicht geprüft; eine explizit eingegebene Provider-URL
+hat Vorrang. Ohne Provider-Quelle wird die Eventübersicht oder Website
+geprüft. Der Test bleibt auf einen Discovery-Einstieg begrenzt und ändert
+keine Freigaben.
+
 Der EventCalendarApp-Adapter wird für den öffentlichen Provider-Endpunkt
 automatisch erkannt, nicht anhand eines Clubnamens oder Widget-IDs.
 Die normale HTTP-Discovery verarbeitet den Feed ohne Chromium unter den

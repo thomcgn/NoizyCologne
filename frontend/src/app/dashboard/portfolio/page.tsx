@@ -110,11 +110,14 @@ export default function PortfolioPage({
   function changeWebsite(value: string) {
     probeSequence.current++; setWebsiteUrl(value); setWebsiteReport(null); setProbeResult(""); setProbing(false);
   }
+  function changeEventsUrl(value: string) {
+    probeSequence.current++; setEventsUrl(value); setWebsiteReport(null); setProbeResult(""); setProbing(false);
+  }
   async function probeSource() {
     const sequence = ++probeSequence.current;
     setProbing(true); setProbeResult(""); setWebsiteReport(null);
     try {
-      const response = await fetch("/api/v1/discovery/onboard", {method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({url: websiteUrl.trim()})});
+      const response = await fetch("/api/v1/discovery/onboard", {method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({url: websiteUrl.trim(), eventsUrl: eventsUrl.trim(), venueId: editingId})});
       if (!response.ok) throw new Error(`Website-Prüfung: HTTP ${response.status}`);
       const report: WebsiteReport = await response.json();
       if (sequence !== probeSequence.current) return;
@@ -677,7 +680,7 @@ export default function PortfolioPage({
             {category === "locations" && <details className="mt-5 rounded-xl border border-white/10 p-4">
               <summary className="cursor-pointer font-semibold">Website &amp; Partysuche</summary>
               <label className="mt-4 block">Offizielle Website<input type="url" maxLength={2048} className={inputStyle} value={websiteUrl} onChange={e => changeWebsite(e.target.value)} placeholder="https://…" /></label>
-              <label className="mt-4 block">Eventübersicht (optional)<input type="url" maxLength={2048} className={inputStyle} value={eventsUrl} onChange={e => setEventsUrl(e.target.value)} placeholder="https://…/programm" /></label>
+              <label className="mt-4 block">Eventübersicht (optional)<input type="url" maxLength={2048} className={inputStyle} value={eventsUrl} onChange={e => changeEventsUrl(e.target.value)} placeholder="https://…/programm" /></label>
               <button type="button" className="mt-4 rounded-lg border px-4 py-2" disabled={probing || !websiteUrl.trim()} onClick={() => void probeSource()}>{probing ? "Website wird geprüft …" : "Website automatisch prüfen"}</button>
               <p className="mt-2 whitespace-pre-wrap text-sm" role="status">{probeResult}</p><p className="mt-2 text-sm text-neutral-400">Gefundene Quellen werden mit der Location gespeichert. Die Probe legt keine Kalendertermine an; die automatische Suche bleibt separat einstellbar.</p>
               {editingId && <section className="mt-4 space-y-3" aria-label="Quellenstatus dieser Location"><button type="button" className="rounded-lg border px-4 py-2" onClick={()=>void (async()=>{try {const response=await fetch(`/api/v1/discovery/sources?venueId=${encodeURIComponent(editingId)}`);if(!response.ok)throw new Error("Quellenstatus konnte nicht geladen werden");const rows=await response.json();setLocationSources(Array.isArray(rows)?rows:[]);setSourceNotice(Array.isArray(rows)&&rows.length?"":"Noch keine Quellen geprüft.");}catch(cause){setSourceNotice(cause instanceof Error?cause.message:"Quellenstatus nicht verfügbar");}})()}>Quellenstatus aktualisieren</button><p>{sourceNotice}</p><SourceOverview sources={locationSources.filter(s=>s.venue_id===editingId)} /></section>}
