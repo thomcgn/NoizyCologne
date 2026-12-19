@@ -8,6 +8,12 @@ on:
         required: true
         type: string
 
+    outputs:
+      tested-sha:
+        value: ${{ jobs.validate.outputs.sha }}
+      tested-tree:
+        value: ${{ jobs.validate.outputs.tree }}
+
 permissions:
   contents: read
 
@@ -16,6 +22,9 @@ jobs:
     name: Full validation
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.identity.outputs.sha }}
+      tree: ${{ steps.identity.outputs.tree }}
     # PR- und main-Lauf derselben SHA teilen sich die Gruppe; FULL wird nicht
     # parallel verdoppelt und nicht abgebrochen.
     concurrency:
@@ -29,11 +38,13 @@ jobs:
           persist-credentials: false
 
       - name: Verify checked out commit
+        id: identity
         env:
           TARGET_SHA: ${{ inputs.target-sha }}
         run: |
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          printf 'sha=%s\ntree=%s\n' "$TARGET_SHA" "$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
 
       - name: Verify project structure
         run: |

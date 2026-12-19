@@ -10,8 +10,9 @@ beauftragt. Nach erfolgreichen erforderlichen Prüfungen nur die Änderungen der
 jeweiligen Aufgabe committen und auf einen Feature-Branch pushen. Einen Pull
 Request zur Abnahme erstellen oder den bestehenden Aufgaben-PR aktualisieren.
 Alle Änderungen müssen per Pull Request abgenommen werden; keine direkten Pushes
-auf `main`, kein eigenständiger Merge und kein Deployment. Die verpflichtende
-FULL-Prüfung für den exakt akzeptierten Commit bleibt unverändert.
+auf `main`, kein eigenständiger Merge und kein Deployment. Die verpflichtende FULL-Freigabe des akzeptierten Stands bleibt erhalten;
+auf main darf der nachweislich identische PR-Merge-Tree gemäß docs/QUALITY.md
+wiederverwendet werden.
 
 ## Mandatory Quality Strategy
 
@@ -32,11 +33,14 @@ migrations, APIs, components, tests and configuration changes:
 The binding target remains **zero errors and warnings in the checks that run**.
 Conversion and null-type-safety diagnostics, including ECJ `INFO`, are blocking.
 QUICK is scoped feedback, not proof that the entire project passed FULL.
-Before merging into `main` or deploying, GitHub Actions must complete
-`scripts/check-quality.sh --full` successfully for the exact commit being accepted.
-Missing, running, failed, cancelled or skipped mandatory checks are not approval.
-An earlier result for another commit, including a PR head versus its merge commit,
-must never authorize publication. Required branch protection must be configured;
+Before merging into `main`, GitHub Actions must complete
+`scripts/check-quality.sh --full` successfully for the PR merge commit. Before
+deploying, main CI must pass actual FULL for the accepted commit or independently
+verify the latest successful real PR FULL for the identical complete Git tree
+and ordered merge parents. No other commits, PR-head-only checks, caches or
+missing/running/failed/cancelled proofs authorize publication. A skipped actual
+main FULL is allowed only with a successful verified reuse job and required gate.
+Unverifiable proof requires actual FULL; invalidated proof blocks deployment. Required branch protection must be configured;
 workflow files alone do not prevent an administrator from merging unchecked code.
 Do not use `--no-verify`, alternate hook paths or skip flags to bypass the gate.
 

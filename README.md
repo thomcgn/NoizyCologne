@@ -51,9 +51,11 @@ Voraussetzungen, erforderlicher Branch-Schutz und Analysegrenzen:
 
 ## Auslieferung
 
-Feature-Pushes führen QUICK aus; Pull Requests nach `main` und main-Pushes FULL.
-GHCR und Serverdeployment starten automatisch erst nach erfolgreicher vollständiger
-CI-Prüfung der exakten main-SHA. Ein manueller Aufruf benötigt denselben Nachweis
+Feature-Pushes führen QUICK aus; Pull Requests nach `main` tatsächliches FULL.
+main CI prüft erneut FULL oder verifiziert den neuesten erfolgreichen PR-FULL bei
+identischem Git-Tree und identischen Merge-Eltern. GHCR und Serverdeployment
+starten erst nach erfolgreicher CI-Freigabe der exakten main-Ziel-SHA und
+erneuter Nachweisprüfung. Ein manueller Aufruf benötigt denselben Nachweis
 oder führt FULL selbst aus. Smoke-Tests und Rollback bleiben erhalten.
 Der erforderliche Check **Full quality gate** muss zusätzlich durch
 [Branch Protection](docs/QUALITY.md#erforderlicher-schutz-für-main) erzwungen werden.

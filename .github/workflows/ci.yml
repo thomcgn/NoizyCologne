@@ -6,31 +6,104 @@ on:
   pull_request:
     branches: [main]
 
-# Serialisiert Läufe pro Ref. Ein main-Lauf wird nicht abgebrochen: ghcr.yml
-# verlangt einen abgeschlossenen erfolgreichen CI-Lauf als Freigabe.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  plan:
+    name: Find reusable FULL proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_id: ${{ steps.proof.outputs.run_id }}
+      attempt: ${{ steps.proof.outputs.attempt }}
+    steps:
+      - name: Checkout trusted workflow helpers
+        if: github.event_name == 'push'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Look for identical tested merge tree
+        if: github.event_name == 'push'
+        id: proof
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/quality-deployment.py plan-reuse
+
   full:
     name: Full validation
+    needs: plan
+    if: needs.plan.outputs.run_id == ''
     uses: ./.github/workflows/quality-full.yml
     with:
       # On a PR this is the tested merge commit, not the PR's head SHA.
       target-sha: ${{ github.sha }}
 
-  quality:
-    name: Full quality gate
-    if: always()
+  evidence:
+    name: FULL tested ${{ needs.full.outputs.tested-sha }} ${{ needs.full.outputs.tested-tree }}
     needs: full
+    if: github.event_name == 'pull_request' && needs.full.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Record actual tested merge commit and tree
+        env:
+          TESTED_SHA: ${{ needs.full.outputs.tested-sha }}
+          TESTED_TREE: ${{ needs.full.outputs.tested-tree }}
+        run: |
+          [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ && "$TESTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$TESTED_SHA" = "$GITHUB_SHA"
+
+  reuse:
+    name: Reuse FULL ${{ needs.plan.outputs.run_id }} ${{ needs.plan.outputs.attempt }}
+    needs: plan
+    if: github.event_name == 'push' && needs.plan.outputs.run_id != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Require successful full validation
+      - name: Checkout trusted workflow helpers
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify identical PR FULL proof
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QUALITY_PROOF_RUN_ID: ${{ needs.plan.outputs.run_id }}
+          QUALITY_PROOF_ATTEMPT: ${{ needs.plan.outputs.attempt }}
+        run: python3 scripts/quality-deployment.py verify-reuse
+
+  quality:
+    name: Full quality gate
+    if: always()
+    needs: [plan, full, evidence, reuse]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require actual FULL or verified identical merge tree
+        env:
+          EVENT: ${{ github.event_name }}
+          PLAN_RESULT: ${{ needs.plan.result }}
           FULL_RESULT: ${{ needs.full.result }}
-        run: test "$FULL_RESULT" = success
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+          REUSE_RESULT: ${{ needs.reuse.result }}
+        run: |
+          test "$PLAN_RESULT" = success
+          if [ "$EVENT" = pull_request ]; then
+            test "$FULL_RESULT" = success && test "$EVIDENCE_RESULT" = success && test "$REUSE_RESULT" = skipped
+          elif [ "$EVENT" = push ]; then
+            test "$EVIDENCE_RESULT" = skipped
+            if [ "$FULL_RESULT" = success ]; then
+              test "$REUSE_RESULT" = skipped
+            else
+              test "$FULL_RESULT" = skipped && test "$REUSE_RESULT" = success
+            fi
+          else
+            exit 1
+          fi
