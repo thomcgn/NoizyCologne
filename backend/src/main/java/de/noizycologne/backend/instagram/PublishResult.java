@@ -1,5 +1,7 @@
 package de.noizycologne.backend.instagram;
 
-/** Erfolgreiches media_publish: media_id und Permalink. */
-public record PublishResult(String mediaId, String permalink) {
+import org.jspecify.annotations.Nullable;
+
+/** Durch Meta bestätigte Medien-ID; der Link wird separat gelesen und kann fehlen. */
+public record PublishResult(String mediaId, @Nullable String permalink) {
 }

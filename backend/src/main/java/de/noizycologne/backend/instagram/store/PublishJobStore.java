@@ -220,8 +220,10 @@ public class PublishJobStore {
                  WHERE id = ?
                 """, result.mediaId(), result.permalink(), job.id());
         recordAttempt(job, PublicationStatus.PUBLISHED, null, result.mediaId(), result.permalink());
-        observe(job.id(), job.accountId(), new RemotePublication(
-                result.mediaId(), result.permalink(), null), "PUBLISH");
+        @Nullable String permalink = result.permalink();
+        if (permalink != null) {
+            observe(job.id(), job.accountId(), new RemotePublication(result.mediaId(), permalink, null), "PUBLISH");
+        }
     }
 
     /**

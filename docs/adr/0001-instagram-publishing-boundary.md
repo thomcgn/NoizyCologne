@@ -127,10 +127,10 @@ Der Ablauf entspricht Kapitel 8.3 und ist im Code umgesetzt:
 3. JPEG über öffentlich abrufbare, zeitlich begrenzte HTTPS-URL bereitstellen
    (`noizy.instagram.media-public-base-url`; leer = kein Versand).
 4. Medien-Container mit Caption anlegen → `MediaContainerResult` (container_id).
-5. Container-Status abrufen, bis Meta die Veröffentlichung erlaubt → `ContainerStatus`
+5. Container-Status per `fields=status_code` abrufen, bis Meta die Veröffentlichung erlaubt → `ContainerStatus`
    (begrenzt durch `noizy.instagram.gateway.max-container-polls`).
 6. `media_publish` exakt kontrolliert **einmal** ausführen → `PublishResult`.
-7. `media_id`/`permalink` speichern; Status `PUBLISHED`.
+7. Die bestätigte `media_id` speichern; Status `PUBLISHED`. Den Permalink separat per GET lesen. Schlug nur dieser Abruf fehl, bleibt die bestätigte ID erhalten und es gibt keinen zweiten Publish-Aufruf.
 8. Veröffentlichung dem Wochenend-Batch zuordnen; **keine Einzel-Push-Erzeugung**.
 9. Bei Timeout: `UNKNOWN_REMOTE_RESULT`, erst Remote-Zustand abgleichen.
 
@@ -140,6 +140,24 @@ muss erneut geprüft werden (vgl. 23.3: offene unveränderliche Medienversion). 
 echter Meta-Aufruf und kein Testpost ausgeführt.
 
 ---
+
+### 5.1 Abnahme auf einem separaten Testkonto (offen)
+
+1. Eine Meta-App und ein separates Instagram-Professional-Testkonto verwenden. Für den
+   ersten reinen Foto-Test bietet sich Instagram Login an: `graph.instagram.com`,
+   Instagram User Access Token und die beiden Rechte `instagram_business_basic` und
+   `instagram_business_content_publish`. Die Variante für das echte Projektkonto bleibt
+   bis zur Abnahme von Berechtigungen und Audio offen. Details: [Meta Content Publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing).
+2. Testkonto-ID und Host prüfen; ausschließlich einen unverfänglichen, öffentlich per
+   HTTPS abrufbaren Test-JPEG verwenden, keine echten Partyflyer und keinen Produktiv-Token.
+   Token weder im Chat noch im Repo oder in Testberichten ablegen.
+3. Nach ausdrücklicher Freigabe auf diesem Konto **ein** Foto veröffentlichen.
+   Container-ID, Status, Medien-ID, Permalink und Uhrzeit festhalten. Bei einem
+   unklaren Ergebnis nach dem Publish-Aufruf zuerst im Test-Feed nachsehen, nicht
+   einfach wiederholen. Einen Timeout nur im lokalen HTTP-Test simulieren.
+4. Den API-Foto-Post auf iPhone und Android gemäß Kapitel 8.5 in PROJECT.md prüfen.
+   Ein funktionierender API-Post ist weder eine Freigabe für Produktion noch ein
+   Nachweis, dass sich Musik in der App nachtragen lässt.
 
 ## 6. Retry, `UNKNOWN_REMOTE_RESULT` und Reconciliation (IST implementiert)
 
