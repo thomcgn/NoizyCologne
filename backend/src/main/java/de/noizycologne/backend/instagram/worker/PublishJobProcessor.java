@@ -128,7 +128,7 @@ public class PublishJobProcessor {
         ContainerStatus last = ContainerStatus.IN_PROGRESS;
         for (int attempt = 0; attempt < maxContainerPolls; attempt++) {
             last = gateway.fetchContainerStatus(account, containerId);
-            if (last.readyForPublish() || last == ContainerStatus.FAILED || last == ContainerStatus.EXPIRED) {
+            if (last != ContainerStatus.IN_PROGRESS) {
                 return last;
             }
             if (attempt + 1 < maxContainerPolls && !pollDelay.isZero()) {
