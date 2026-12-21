@@ -146,8 +146,12 @@ echter Meta-Aufruf und kein Testpost ausgeführt.
 1. Eine Meta-App und ein separates Instagram-Professional-Testkonto verwenden. Für den
    ersten reinen Foto-Test bietet sich Instagram Login an: `graph.instagram.com`,
    Instagram User Access Token und die beiden Rechte `instagram_business_basic` und
-   `instagram_business_content_publish`. Die Variante für das echte Projektkonto bleibt
-   bis zur Abnahme von Berechtigungen und Audio offen. Details: [Meta Content Publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing).
+   `instagram_business_content_publish`. Im isolierten Test `INSTAGRAM_GATEWAY_BASE_URL=https://graph.instagram.com/v26.0`
+   explizit setzen und Host, Version und Testkonto zuerst mit einem lesenden Request prüfen.
+   Der Facebook-Login-Default ist dafür nicht geeignet und wird nicht automatisch umgestellt.
+   Die Variante für das echte Projektkonto bleibt bis zur Abnahme offen.
+   Siehe [Meta Content Publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing)
+   und [Graph-API-Versionen](https://developers.facebook.com/docs/graph-api/changelog/versions/).
 2. Testkonto-ID und Host prüfen; ausschließlich einen unverfänglichen, öffentlich per
    HTTPS abrufbaren Test-JPEG verwenden, keine echten Partyflyer und keinen Produktiv-Token.
    Token weder im Chat noch im Repo oder in Testberichten ablegen.
