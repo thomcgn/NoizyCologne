@@ -17,6 +17,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.net.SocketTimeoutException;
@@ -79,7 +80,6 @@ public final class GraphApiInstagramGateway implements InstagramGateway {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("image_url", publicJpegUrl.toString());
         form.add("caption", caption);
-        form.add("media_type", "IMAGE");
         Map<String, Object> response = Objects.requireNonNull(guard("createPhotoContainer", false, () ->
                 client.post()
                         .uri(uriBuilder -> uriBuilder.pathSegment(account.id(), "media").build())
@@ -97,10 +97,13 @@ public final class GraphApiInstagramGateway implements InstagramGateway {
         Map<String, Object> response = Objects.requireNonNull(guard("fetchContainerStatus", false, () ->
                 Objects.requireNonNull(client.get()
                         .uri(uriBuilder -> uriBuilder.pathSegment(containerId)
-                                .queryParam("fields", "status").build()), "request")
+                                .queryParam("fields", "status_code").build()), "request")
                         .retrieve()
                         .requiredBody(OBJECT)), "response");
-        String status = string(response, "status");
+        String status = string(response, "status_code");
+        if ("ERROR".equals(status)) {
+            return ContainerStatus.FAILED;
+        }
         try {
             return ContainerStatus.valueOf(status);
         } catch (IllegalArgumentException exception) {
@@ -121,7 +124,16 @@ public final class GraphApiInstagramGateway implements InstagramGateway {
                         .body(form)
                         .retrieve()
                         .requiredBody(OBJECT)), "response");
-        return new PublishResult(string(response, "id"), string(response, "permalink"));
+        String mediaId = string(response, "id");
+        // media_publish confirms the media ID; a separate, read-only request retrieves its link.
+        // Never turn a confirmed publication into a failed write if this optional read fails.
+        try {
+            return new PublishResult(mediaId, fetchPublication(account, mediaId)
+                    .filter(publication -> mediaId.equals(publication.mediaId()))
+                    .map(RemotePublication::permalink).orElse(null));
+        } catch (GatewayTimeoutException | InstagramGatewayException | RestClientException exception) {
+            return new PublishResult(mediaId, null);
+        }
     }
 
     @Override

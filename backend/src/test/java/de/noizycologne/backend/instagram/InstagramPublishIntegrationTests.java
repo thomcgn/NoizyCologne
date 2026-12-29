@@ -147,6 +147,30 @@ class InstagramPublishIntegrationTests {
                 """, Integer.class)).isEqualTo(1);
     }
 
+    @Test void successfulOutcomeWithoutPermalinkStillPersistsKnownMediaId() {
+        String jobId = store.enqueue(idempotencyKey, draftId, entryId, accountId, venueId,
+                Instant.now().minusSeconds(10), "Freigegebene Caption", 1, 1);
+        PublishJob job = store.claimDueJobs("integration-worker", Instant.now(),
+                java.time.Duration.ofMinutes(5), 5).get(0);
+        store.markContainerCreated(jobId, "container-1");
+        store.markReadyForPublish(jobId);
+        store.markPublishing(jobId);
+
+        store.completePublished(job, new PublishResult("media-link-not-ready", null));
+
+        PublishJob stored = Objects.requireNonNull(store.findById(jobId));
+        assertThat(stored.status()).isEqualTo(PublicationStatus.PUBLISHED);
+        assertThat(stored.mediaId()).isEqualTo("media-link-not-ready");
+        assertThat(stored.permalink()).isNull();
+        assertThat(stored.needsReconciliation()).isFalse();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM publishing.instagram_publish_attempt WHERE job_id=? AND status='PUBLISHED'
+                """, Integer.class, jobId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM publishing.instagram_remote_publication WHERE media_id='media-link-not-ready'
+                """, Integer.class)).isZero();
+    }
+
     @Test void timeoutMarksJobForReconciliationWithoutRemotePublication() {
         String jobId = store.enqueue(idempotencyKey, draftId, entryId, accountId, venueId,
                 Instant.now().minusSeconds(10), "Freigegebene Caption", 1, 1);
