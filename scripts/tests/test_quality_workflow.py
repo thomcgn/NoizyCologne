@@ -301,7 +301,7 @@ class SupplyChainContractTests(unittest.TestCase):
         self.assertNotIn('\n  pull_request:', workflow)
         self.assertNotIn('workflow_run:', workflow)
         self.assertIn('npm audit --omit=dev', workflow)
-        self.assertIn('osv-scanner-action@v2.7.1', workflow)
+        self.assertIn('osv-scanner-action@v2.8.0', workflow)
         self.assertIn('--lockfile=backend/pom.xml', workflow)
         self.assertNotIn('continue-on-error', workflow)
         self.assertNotIn('secrets.', workflow)

@@ -45,11 +45,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # The action pins the OSV-Scanner image to v2.7.1. Only package names and
+      # The action pins the OSV-Scanner image to v2.8.0. Only package names and
       # versions are sent to the public osv.dev / deps.dev APIs; no tokens,
       # source code or production artefacts leave the runner.
       - name: Scan manifests with fixed OSV-Scanner version
-        uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@v2.8.0
         with:
           scan-args: |-
             scan
