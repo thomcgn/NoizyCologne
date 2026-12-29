@@ -10,6 +10,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import java.net.URI;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.*;
@@ -30,7 +31,7 @@ class DiscoveryAssessmentIntegrationTests {
     PartySeries paradise;
     PartySeries kult;
     final String root="https://assessment.example/";
-    final LocalDate day=LocalDate.of(2026,11,7);
+    final LocalDate day=LocalDate.now(ZoneId.of("Europe/Berlin")).plusDays(2);
     @BeforeEach void setup() {
         venue=new Venue("Blue Shell","");venue.configureDiscovery(root,"",true);venue=venues.saveAndFlush(venue);
         paradise=parties.saveAndFlush(new PartySeries("NEON PARADISE","","#E11D48","manual",null,null,null,null,Set.of(),Set.of()));
