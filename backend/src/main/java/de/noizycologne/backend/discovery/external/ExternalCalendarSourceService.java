@@ -1,6 +1,7 @@
 package de.noizycologne.backend.discovery.external;
 
 import de.noizycologne.backend.discovery.DiscoveryProgress;
+import de.noizycologne.backend.discovery.DiscoveryDatePolicy;
 import de.noizycologne.backend.discovery.DiscoveryStore;
 import de.noizycologne.backend.discovery.EventCandidateProcessor;
 import de.noizycologne.backend.discovery.EventChangeMonitor;
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,7 +68,7 @@ public class ExternalCalendarSourceService {
                 Objects.toString(row.get("url"),""))).toList();
     }
 
-    public ScanResult scan(String operation,List<@NonNull ExternalSource> sources,boolean trackProgress) {
+    public ScanResult scan(String operation,List<@NonNull ExternalSource> sources,boolean trackProgress,LocalDate scanDay) {
         if (!enabled) return new ScanResult(0,0,0);
         int checked=0,skipped=0,failed=0;
         for (var source:sources) {
@@ -101,7 +103,7 @@ public class ExternalCalendarSourceService {
                     throw new EventPageFetcher.FetchFailure("UNSUPPORTED_CONTENT","Content-Type „"+page.contentType()+"“ passt nicht zu "+format);
                 String feedFormat=Objects.requireNonNull(format);
                 URI feedUrl=Objects.requireNonNull(uri);
-                var parsed=ExternalCalendarParser.parse(feedFormat,page.body(),feedUrl);
+                var parsed=ExternalCalendarParser.parse(feedFormat,page.body(),feedUrl,scanDay);
                 List<EventExtractor.@NonNull Event> events=parsed.extraction().events().stream()
                     .limit(ExternalCalendarParser.MAX_EVENTS).toList();
                 List<@NonNull String> diagnostics=new ArrayList<>(parsed.diagnostics());
@@ -115,7 +117,7 @@ public class ExternalCalendarSourceService {
                 }
                 // A single approved document has no cross-page contradiction to merge;
                 // the shared processor still owns identity, dedupe and review decisions.
-                for (var event:events) processor.processSpecial(source.id(),event,operation);
+                for (var event:events) if (!DiscoveryDatePolicy.past(event,scanDay)) processor.processSpecial(source.id(),event,operation);
                 store.recordFilterDiagnostics(source.id());
                 boolean complete=parsed.extraction().complete();
                 String status=Objects.requireNonNull(parsed.extraction().status());

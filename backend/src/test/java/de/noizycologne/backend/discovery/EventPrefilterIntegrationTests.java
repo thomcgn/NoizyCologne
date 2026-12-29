@@ -52,13 +52,13 @@ class EventPrefilterIntegrationTests {
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isZero();
         assertThat(parties.count()).isEqualTo(1);
     }
-    @Test void unknownWithoutGenresStaysSeparateAndNeverImportsAtKnownVenue() {
+    @Test void unknownWithoutGenresJoinsReviewAndNeverImportsAtKnownVenue() {
         var event=event("unknown","Unbekannte Clubnacht","2027-02-06","");
         processor.processSpecial(portal,event,null);
         var row=candidate(event.title());
         assertThat(row).containsEntry("matching_class","UNCLASSIFIABLE").containsEntry("status","NEEDS_INQUIRY");
         assertThat(store.candidates("UNCLEAR")).extracting(item -> item.get("id")).contains(row.get("id"));
-        assertThat(store.candidates("RELEVANT")).extracting(item -> item.get("id")).doesNotContain(row.get("id"));
+        assertThat(store.candidates("RELEVANT")).extracting(item -> item.get("id")).contains(row.get("id"));
         assertThat(row.get("calendar_entry_id")).isNull();
     }
     @Test void explicitUnknownGenresRespectFiftyPercentAndKeepPartialCoverageUnclear() {

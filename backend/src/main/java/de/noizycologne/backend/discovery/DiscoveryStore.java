@@ -7,6 +7,9 @@ import java.util.*;
 
 @Repository
 public class DiscoveryStore {
+    private static final String OPEN_STATUS="c.status IN ('NEEDS_REVIEW','NEEDS_INQUIRY','READY')";
+    private static final String PAST_DAY="c.event_date < (now() AT TIME ZONE 'Europe/Berlin')::date";
+    private static final String CURRENT_DAY="(c.event_date IS NULL OR NOT ("+PAST_DAY+"))";
     private static final String CANDIDATE_SELECT="""
         SELECT c.*,COALESCE(v.name,'Veranstaltungsort offen') AS venue_name,COALESCE(v.instagram,'') AS instagram,s.approved,s.source_type,s.name AS source_name,s.venue_id IS NULL AS special_source,
          EXISTS(SELECT 1 FROM event_changes x WHERE x.candidate_id=c.id AND x.blocks_publication) AS has_blocking_change
@@ -27,19 +30,20 @@ public class DiscoveryStore {
     public List<Map<String,Object>> candidates(String filter) { return candidates(filter,0,OVERVIEW_DEFAULT_SIZE); }
     static @NonNull String candidatesSql(String filter) {
         String where=switch(filter) {
-            case "RELEVANT" -> "c.status IN ('NEEDS_REVIEW','NEEDS_INQUIRY','READY') AND NOT (c.matching_class='UNCLASSIFIABLE' AND c.decision_origin='AUTOMATIC' AND c.party_id IS NULL AND c.inquiry_status NOT IN ('PREPARED','SENT'))";
-            case "UNCLEAR" -> "c.status IN ('NEEDS_REVIEW','NEEDS_INQUIRY','READY') AND c.matching_class='UNCLASSIFIABLE' AND c.decision_origin='AUTOMATIC' AND c.party_id IS NULL AND c.inquiry_status NOT IN ('PREPARED','SENT')";
+            case "RELEVANT" -> OPEN_STATUS+" AND "+CURRENT_DAY;
+            case "UNCLEAR" -> OPEN_STATUS+" AND "+CURRENT_DAY+" AND c.matching_class='UNCLASSIFIABLE' AND c.decision_origin='AUTOMATIC' AND c.party_id IS NULL AND c.inquiry_status NOT IN ('PREPARED','SENT')";
             case "KEYWORD_FILTER" -> "c.status='IGNORED' AND c.filter_origin='KEYWORD_FILTER'";
             case "OTHER_IGNORED" -> "c.status='IGNORED' AND c.filter_origin IS DISTINCT FROM 'KEYWORD_FILTER'";
             case "DUPLICATE" -> "c.status='DUPLICATE'";
             case "AUTOMATIC_IGNORED" -> "c.status='IGNORED' AND c.decision_origin='AUTOMATIC'";
             case "MANUAL_REJECTED" -> "c.status='REJECTED' AND c.decision_origin='MANUAL'";
-            case "UNVERIFIED", "POSSIBLE_MATCH" -> "c.matching_class='"+filter+"' AND c.status NOT IN ('IMPORTED','REJECTED','DUPLICATE','IGNORED')";
+            case "UNVERIFIED", "POSSIBLE_MATCH" -> CURRENT_DAY+" AND c.matching_class='"+filter+"' AND c.status NOT IN ('IMPORTED','REJECTED','DUPLICATE','IGNORED')";
             case "REEVALUATED" -> "EXISTS (SELECT 1 FROM discovery_decisions d JOIN discovery_operations o ON o.id=d.operation_id WHERE d.candidate_id=c.id AND o.kind<>'SCAN' AND d.old_status IS NOT NULL)";
-            case "OPEN" -> "c.inquiry_status IN ('PREPARED','SENT') AND c.status NOT IN ('IMPORTED','REJECTED','DUPLICATE','IGNORED')";
+            case "OPEN" -> CURRENT_DAY+" AND c.inquiry_status IN ('PREPARED','SENT') AND c.status NOT IN ('IMPORTED','REJECTED','DUPLICATE','IGNORED')";
             case "ARCHIVE" -> "c.status IN ('REJECTED','DUPLICATE','IGNORED')";
-            case "NEEDS_REVIEW", "NEEDS_INQUIRY", "READY", "IMPORTED" -> "c.status='"+filter+"'";
-            case "ALL" -> "true";
+            case "NEEDS_REVIEW", "NEEDS_INQUIRY", "READY" -> CURRENT_DAY+" AND c.status='"+filter+"'";
+            case "IMPORTED" -> "c.status='IMPORTED'";
+            case "ALL" -> "(NOT ("+OPEN_STATUS+") OR "+CURRENT_DAY+")";
             default -> throw new IllegalArgumentException("Unbekannter Vorschlagsfilter");
         };
         return CANDIDATE_SELECT+" WHERE ("+where+") AND (s.venue_id IS NOT NULL OR c.geo_status='INSIDE' OR c.calendar_entry_id IS NOT NULL OR c.status IN ('IMPORTED','REJECTED','DUPLICATE','IGNORED')) ORDER BY c.updated_at DESC, c.id DESC LIMIT ? OFFSET ?";
@@ -118,7 +122,7 @@ public class DiscoveryStore {
             """,operation,oldClass,id);
     }
     public List<Map<String,Object>> evaluationRows() {
-        return db.queryForList(CANDIDATE_SELECT+" ORDER BY c.id");
+        return db.queryForList(CANDIDATE_SELECT+" WHERE "+CURRENT_DAY+" ORDER BY c.id");
     }
     public Map<String,List<String>> aliases() {
         Map<String,List<String>> map = new HashMap<>();

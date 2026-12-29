@@ -44,7 +44,7 @@ class DiscoveryAssessmentIntegrationTests {
         return new EventExtractor.Event("assessment-occurrence",title,root+"events/neon",starts,"Indie DJs",state,"Blue Shell");
     }
     private void scan(EventExtractor.@NonNull Event event) throws Exception {
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
         scheduler.scan();
     }
     private Map<String,Object> candidate() { return store.jdbc().queryForMap("SELECT * FROM discovery_candidates WHERE venue_id=?",venue.getId()); }
@@ -75,7 +75,7 @@ class DiscoveryAssessmentIntegrationTests {
     @Test void conflictingApprovedSourcesCannotImportBeforeTheWholeBatchIsCompared() throws Exception {
         var first=event("NEON PARADISE",List.of(requireNonNull(day.toString())),"");
         var other=event("NEON PARADISE",List.of(requireNonNull(day.plusDays(1).toString())),"");
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(
             new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(first),"EVENTS_FOUND")),
             new VenueSourceDiscoveryService.Found(URI.create(root+"programme"),new EventExtractor.Extraction(List.of(other),"EVENTS_FOUND"))));
         scheduler.scan();
@@ -86,7 +86,7 @@ class DiscoveryAssessmentIntegrationTests {
     @Test void conflictingDatesRemainUnverifiedWhenOnlyOneSourceHasAStableIdentity() throws Exception {
         var first=event("NEON PARADISE",List.of(requireNonNull(day.toString())),"");
         var other=new EventExtractor.Event("","NEON PARADISE",root+"programme",List.of(requireNonNull(day.plusDays(1).toString())),"Indie DJs","","Blue Shell");
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(
             new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(first),"EVENTS_FOUND")),
             new VenueSourceDiscoveryService.Found(URI.create(root+"programme"),new EventExtractor.Extraction(List.of(other),"EVENTS_FOUND"))));
         scheduler.scan();scheduler.scan();
@@ -97,7 +97,7 @@ class DiscoveryAssessmentIntegrationTests {
     @Test void distinctStableRecurringOccurrencesOnDifferentDaysCanBothImport() throws Exception {
         var first=event("NEON PARADISE",List.of(requireNonNull(day.toString())),"");
         var other=new EventExtractor.Event("another-occurrence","NEON PARADISE",root+"events/next",List.of(requireNonNull(day.plusDays(7).toString())),"Indie DJs","","Blue Shell");
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(
             new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(first,other),"EVENTS_FOUND"))));
         scheduler.scan();scheduler.scan();
         assertThat(calendarCount()).isEqualTo(2);
@@ -128,7 +128,7 @@ class DiscoveryAssessmentIntegrationTests {
     @Test void failedRenderingNeverCreatesAbsenceOrCancellationEvidence() throws Exception {
         scan(event("NEON PARADISE",List.of(requireNonNull(day.toString())),""));
         String id=(String)candidate().get("id");
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),
             new EventExtractor.Extraction(List.of(),"BROWSER_TIMEOUT",false),"BROWSER",List.of("BROWSER_TIMEOUT"))));
         scheduler.scan();scheduler.scan();
         assertThat(calendarCount()).isEqualTo(1);assertThat(candidate()).containsEntry("status","IMPORTED");

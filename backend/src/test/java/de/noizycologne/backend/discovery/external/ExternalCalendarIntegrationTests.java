@@ -62,7 +62,7 @@ class ExternalCalendarIntegrationTests {
         when(fetcher.robotsAllowed(any(URI.class),anyMap())).thenReturn(true);
         when(fetcher.fetch(APPROVED_URI)).thenReturn(new EventPageFetcher.Page(APPROVED_URI,body,"text/calendar"));
         when(fetcher.fetch(UNAPPROVED_URI)).thenReturn(new EventPageFetcher.Page(UNAPPROVED_URI,body,"text/calendar"));
-        when(discovery.discoverSpecial(any(),any())).thenReturn(List.of());
+        when(discovery.discoverSpecial(any(),any(),any())).thenReturn(List.of());
         // Confirm the venue from exactly the feed evidence the scan will see;
         // a bare city name is deliberately not accepted as a Cologne address.
         var parsed=ExternalCalendarParser.parse("ICS",body,APPROVED_URI);

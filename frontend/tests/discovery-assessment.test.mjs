@@ -400,7 +400,7 @@ test('empty Discovery has explicit empty states and keeps the existing scan endp
   await mount([]);
   assert.match(document.querySelector('h1').textContent, /^Discovery$/);
   assert.match(document.body.textContent, /Keine neuen passenden Partyreihen/);
-  assert.match(document.body.textContent, /Keine offenen Ausnahmefälle/);
+  assert.match(document.body.textContent, /Kein offener Prüfbedarf/);
   await settle(() => button('Jetzt suchen').click());
   assert.equal(calls.filter(call => call.method === 'POST' && call.url.endsWith('/scan')).length, 1);
 });
@@ -437,7 +437,7 @@ test('failed initial requests do not claim that Discovery is empty or up to date
   await mount([], true);
   assert.match(document.querySelector('[role="alert"]').textContent, /Quelle nicht erreichbar/);
   assert.match(document.body.textContent, /Ergebnisse derzeit nicht verfügbar/);
-  assert.doesNotMatch(document.body.textContent, /Keine neuen passenden Partyreihen|Keine offenen Ausnahmefälle/);
+  assert.doesNotMatch(document.body.textContent, /Keine neuen passenden Partyreihen|Kein offener Prüfbedarf/);
 });
 
 
@@ -950,14 +950,15 @@ test('Discovery portfolio recurrence requires confirmed location and start date 
   assert.equal(reloadedEntries,1);assert.ok(!calls.some(call=>call.url.endsWith('/confirm')||/publish|instagram/.test(call.url)));
 });
 
- test('Unclassifiable events are separate from relevant editorial decisions and stay inspectable', async () => {
+ test('Unclassifiable and other open events share one review section and stay inspectable', async () => {
   await mount([candidate({id:'unclear',title:'Unbekannte Clubnacht',matching_class:'UNCLASSIFIABLE',assessment:assessment({recognition:{status:'NONE',parties:[]}}),genreCoverage:{total:0,percent:0,eligible:false,names:[],basis:'MISSING'}}),candidate({id:'known',title:'Misery',party_id:'misery'})]);
-  const unclear=document.querySelector('[aria-label="Unklare Angaben"]');
-  assert.match(unclear.textContent,/Nicht ausreichend klassifizierbar/);
-  assert.ok(unclear.querySelector('[data-record-id="unclear"]'));
-  assert.equal(document.querySelector('[aria-label="Prüfbedarf"] [data-record-id="unclear"]'),null);
+  const review=document.querySelector('[aria-label="Prüfbedarf"]');
+  assert.match(review.textContent,/Unklare Funde sind nicht abgelehnt/);
+  assert.ok(review.querySelector('[data-record-id="unclear"]'));
+  assert.equal(document.querySelector('[aria-label="Unklare Angaben"]'),null);
+  assert.match(review.querySelector('summary').textContent,/Prüfbedarf 2/);
   assert.ok(document.querySelector('[aria-label="Prüfbedarf"] [data-record-id="known"]'));
-  assert.ok(calls.some(call=>call.url.endsWith('?filter=UNCLEAR')));
+  assert.ok(!calls.some(call=>call.url.endsWith('?filter=UNCLEAR')));
   assert.ok(calls.some(call=>call.url.endsWith('?filter=RELEVANT')));
  });
 

@@ -89,6 +89,19 @@ class DiscoveryOverviewPaginationIntegrationTests {
         Object ignoredPaged=com.jayway.jsonpath.JsonPath.read(paged,"$.counts[?(@.status=='IGNORED')].count");
         assertThat(ignoredPaged).isEqualTo(List.of((int)(ignoredBefore+2)));
     }
+    @Test void pastOpenCandidatesAreHiddenWithoutChangingTheirDecisions() {
+        String past=insert("past","NEEDS_REVIEW","INSIDE","2026-11-06 10:00:00");
+        String today=insert("today","NEEDS_INQUIRY","INSIDE","2026-11-05 10:00:00");
+        String unknown=insert("unknown","NEEDS_INQUIRY","INSIDE","2026-11-04 10:00:00");
+        store.jdbc().update("UPDATE discovery_candidates SET event_date=(now() AT TIME ZONE 'Europe/Berlin')::date-1 WHERE id=?",past);
+        store.jdbc().update("UPDATE discovery_candidates SET event_date=(now() AT TIME ZONE 'Europe/Berlin')::date,matching_class='UNCLASSIFIABLE' WHERE id=?",today);
+        assertThat(ids(store.candidates("RELEVANT",0,1))).containsExactly(today);
+        assertThat(ids(store.candidates("RELEVANT",1,1))).containsExactly(unknown);
+        assertThat(ids(store.candidates("ALL",0,10))).contains(today,unknown).doesNotContain(past);
+        assertThat(ids(store.candidates("NEEDS_REVIEW",0,10))).doesNotContain(past);
+        assertThat(store.evaluationRows().stream().map(row -> row.get("id"))).doesNotContain(past);
+        assertThat(store.candidate(past)).containsEntry("status","NEEDS_REVIEW");
+    }
     @Test void migrationAddsTheThreeOverviewIndexesWithoutDestructiveChanges() {
         assertThat(store.jdbc().queryForList("""
             SELECT indexname FROM pg_indexes WHERE schemaname=current_schema() AND tablename='discovery_candidates'

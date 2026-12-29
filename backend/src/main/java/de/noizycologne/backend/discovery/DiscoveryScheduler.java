@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.*;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,6 +31,7 @@ public class DiscoveryScheduler {
     private final DiscoveryWorkLock workLock;
     private final DiscoveryResetService resets;
     private final DiscoveryProgress progress;
+    private final DiscoveryDatePolicy dates;
     private final AtomicBoolean busy = new AtomicBoolean();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { var t = new Thread(r,"venue-discovery"); t.setDaemon(true); return t; });
     @Value("${noizy.discovery.enabled:true}") private boolean enabled;
@@ -38,9 +40,9 @@ public class DiscoveryScheduler {
     public DiscoveryScheduler(DiscoveryStore store, VenueRepository venues, PartySeriesRepository parties,
             DiscoveryGenreFilter genres, VenueSourceDiscoveryService discovery, EventCandidateProcessor processor,
             DiscoveryWorkLock workLock, DiscoveryResetService resets,EventChangeMonitor monitor,SpecialSourceService specialSources,
-            ExternalCalendarSourceService externalCalendars,DiscoveryProgress progress) {
+            ExternalCalendarSourceService externalCalendars,DiscoveryProgress progress,DiscoveryDatePolicy dates) {
         this.store=store; this.venues=venues; this.parties=parties; this.genres=genres;
-        this.discovery=discovery; this.processor=processor; this.workLock=workLock; this.resets=resets;this.monitor=monitor;this.specialSources=specialSources;this.externalCalendars=externalCalendars;this.progress=progress;
+        this.discovery=discovery; this.processor=processor; this.workLock=workLock; this.resets=resets;this.monitor=monitor;this.specialSources=specialSources;this.externalCalendars=externalCalendars;this.progress=progress;this.dates=dates;
     }
     @jakarta.annotation.PreDestroy void close() { worker.shutdownNow(); }
     @Scheduled(cron="${noizy.discovery.cron:0 0 9 * * TUE}", zone="${noizy.discovery.zone:Europe/Berlin}")
@@ -113,6 +115,7 @@ public class DiscoveryScheduler {
                 store.jdbc().update("UPDATE discovery_operations SET summary=? WHERE id=?",resets.serialize(initial),id);
                 int checked=0,failed=0,specialChecked=0;
                 if (scan) {
+                    LocalDate scanDay=dates.today();
                     store.jdbc().update("INSERT INTO discovery_runs(id,status) VALUES (?,'RUNNING')",id);
                     // Freeze the actual units before any fetch; pages/events are not separate units.
                     var plannedSources=specialSources.list().stream().filter(source -> Boolean.TRUE.equals(source.get("enabled"))).toList();
@@ -121,9 +124,9 @@ public class DiscoveryScheduler {
                     List<@NonNull ExternalSource> plannedExternal=externalCalendarEnabled ? externalCalendars.list() : List.of();
                     var plannedVenues=venues.findAll().stream().filter(venue -> venue.isDiscoveryEnabled() && relevant(venue,changesOnly)).toList();
                     if (request==null) progress.begin(id,plannedSources.size()+plannedExternal.size()+plannedVenues.size());
-                    var special=specialSources.scan(id,plannedSources,request==null);specialChecked=special.checked();failed+=special.failed();
+                    var special=specialSources.scan(id,plannedSources,request==null,scanDay);specialChecked=special.checked();failed+=special.failed();
                     if (externalCalendarEnabled && !plannedExternal.isEmpty()) {
-                        var external=externalCalendars.scan(id,plannedExternal,request==null);
+                        var external=externalCalendars.scan(id,plannedExternal,request==null,scanDay);
                         specialChecked+=external.checked();failed+=external.failed();
                     }
                     for (var venue:plannedVenues) {
@@ -131,7 +134,7 @@ public class DiscoveryScheduler {
                         if (request==null) progress.current(id,"LOCATIONS",venue.getName());
                         checked++;
                         boolean unitFailed=false;
-                        try { unitFailed=!scanVenue(venue,id,changesOnly); }
+                        try { unitFailed=!scanVenue(venue,id,changesOnly,scanDay); }
                         catch (Exception e) {
                             if (e instanceof CancellationException cancelled) throw cancelled;
                             DiscoveryProgress.checkInterrupted();
@@ -171,7 +174,7 @@ public class DiscoveryScheduler {
     private boolean relevant(Venue venue,boolean changesOnly) {
         return !changesOnly || Boolean.TRUE.equals(store.jdbc().queryForObject("SELECT EXISTS(SELECT 1 FROM discovery_candidates c LEFT JOIN calendar_entries e ON e.id=c.calendar_entry_id WHERE c.venue_id=? AND COALESCE(e.event_date,c.event_date) BETWEEN (now() AT TIME ZONE 'Europe/Berlin')::date AND (now() AT TIME ZONE 'Europe/Berlin')::date+21 AND (c.calendar_entry_id IS NOT NULL OR c.status NOT IN ('IGNORED','REJECTED','DUPLICATE')))",Boolean.class,venue.getId()));
     }
-    private boolean scanVenue(Venue venue,String operation,boolean changesOnly) throws java.io.IOException {
+    private boolean scanVenue(Venue venue,String operation,boolean changesOnly,LocalDate scanDay) throws java.io.IOException {
         LinkedHashMap<String,EventExtractor.Profile> roots = new LinkedHashMap<>();
         if (changesOnly) for (var saved:store.jdbc().queryForList("SELECT DISTINCT c.source_url FROM discovery_candidates c LEFT JOIN calendar_entries e ON e.id=c.calendar_entry_id WHERE c.venue_id=? AND COALESCE(e.event_date,c.event_date) BETWEEN (now() AT TIME ZONE 'Europe/Berlin')::date AND (now() AT TIME ZONE 'Europe/Berlin')::date+21 AND (c.calendar_entry_id IS NOT NULL OR c.status NOT IN ('IGNORED','REJECTED','DUPLICATE')) ORDER BY c.source_url LIMIT 20",venue.getId()))
             roots.put((String)saved.get("source_url"),EventExtractor.Profile.defaults());
@@ -198,7 +201,7 @@ public class DiscoveryScheduler {
             if (Boolean.TRUE.equals(store.jdbc().queryForObject("SELECT EXISTS(SELECT 1 FROM discovery_sources WHERE venue_id=? AND url=? AND NOT enabled)",Boolean.class,venue.getId(),root.getKey()))) continue;
             String rootId=store.source(venue.getId(),root.getKey(),official(venue,root.getKey()) ? "OFFICIAL" : "EXTERNAL",official(venue,root.getKey()));
             try {
-                for (var found : discovery.discover(root.getKey(),root.getValue())) {
+                for (var found : discovery.discover(root.getKey(),root.getValue(),scanDay)) {
                     String sourceId=store.source(venue.getId(),found.url().toString(),official(venue,found.url().toString()) ? "OFFICIAL" : "EXTERNAL",official(venue,found.url().toString()));
                     fetchedRoots.add(found.url().toString());
                     var source=store.jdbc().queryForMap("SELECT * FROM discovery_sources WHERE id=?",sourceId);
@@ -212,7 +215,10 @@ public class DiscoveryScheduler {
                     if (trusted) checks.add(new Checked(sourceId,found.extraction().events(),found.extraction().complete()));
                     for (var event : found.extraction().events()) {
                         if(changesOnly && !targetKeys.contains(EventChangeMonitor.identity(event)) && targets.stream().noneMatch(target -> EventMatcher.nameMatches(event.title(),(String)target.get("title")) || EventMatcher.nameMatches((String)target.get("title"),event.title()) || Objects.equals(EventChangeMonitor.date(event),target.get("event_date") instanceof java.sql.Date day ? day.toLocalDate() : target.get("event_date")))) continue;
-                        if (++count>300) break; pending.add(new Pending(sourceId,event,approved,trusted)); }
+                        // Past observations still participate in contradiction/change detection,
+                        // but do not consume the active discovery budget.
+                        if (!DiscoveryDatePolicy.past(event,scanDay) && ++count>300) continue;
+                        pending.add(new Pending(sourceId,event,approved,trusted)); }
                     if (!found.extraction().status().equals("SOURCE_LINKS_FOUND") && !List.of("SUCCESS","NO_EVENTS_CONFIRMED").contains(SourceQuality.assess(found))) fallbackRequired=true;
                 }
             } catch (java.io.IOException e) {
@@ -225,7 +231,8 @@ public class DiscoveryScheduler {
         // must not arrive after an already committed automatic import from the first source.
         monitor.batch(venue,pending.stream().map(item -> new EventChangeMonitor.Observation(item.sourceId(),item.event(),item.official())).toList(),operation,changesOnly);
         for (var check:checks) monitor.missing(venue,check.sourceId(),check.events(),operation,check.complete() && count<=300);
-        var combined=DiscoveryBatchMerger.merge(pending.stream().map(p -> new DiscoveryBatchMerger.Input(p.sourceId(),p.event(),p.approved(),p.official())).toList(),venue.getName());
+        var combined=DiscoveryBatchMerger.merge(pending.stream().map(p -> new DiscoveryBatchMerger.Input(p.sourceId(),p.event(),p.approved(),p.official())).toList(),venue.getName()).stream()
+            .filter(item -> !DiscoveryDatePolicy.past(item.event(),scanDay)).toList();
         for (var merged:combined) {
             var primary=merged.primary();var event=merged.event();
             processor.process(venue,primary.sourceId(),event,knownParties,aliases,knownGenres,primary.approved(),operation);

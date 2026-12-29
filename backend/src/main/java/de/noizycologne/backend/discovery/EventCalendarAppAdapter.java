@@ -33,6 +33,10 @@ public final class EventCalendarAppAdapter {
     }
 
     public static Parsed parse(String body, URI source) {
+        return parse(body,source,null);
+    }
+
+    public static Parsed parse(String body,URI source,@Nullable LocalDate scanDay) {
         JsonNode root;
         try { root=JSON.readTree(body); }
         catch (RuntimeException invalid) { return failed("INVALID_JSON"); }
@@ -48,12 +52,19 @@ public final class EventCalendarAppAdapter {
         if (!errors.isArray() || errors.size()!=0) diagnostics.add("WIDGET_ERRORS");
         if (entries.size()>LIMIT) diagnostics.add("EVENT_LIMIT");
         List<EventExtractor.@NonNull Event> events=new ArrayList<>();
+        List<EventExtractor.@NonNull Event> past=new ArrayList<>();
         int skipped=0;
         for (var entry:entries) {
             if (events.size()>=LIMIT) break;
             var event=event(entry,source);
-            if (event==null) skipped++; else events.add(event);
+            if (event==null) skipped++;
+            else if (scanDay!=null && DiscoveryDatePolicy.past(event,scanDay)) {
+                if (past.size()<LIMIT) past.add(event);
+            } else events.add(event);
         }
+        // Keep bounded old observations only for change detection. They must never
+        // crowd upcoming events out of the widget extraction budget.
+        events.addAll(past.stream().limit(LIMIT-events.size()).toList());
         if (skipped>0) diagnostics.add("INVALID_WIDGET_ENTRIES: "+skipped);
         boolean complete=diagnostics.isEmpty();
         String status=events.isEmpty() ? (complete ? "NO_EVENTS" : "UNINTERPRETABLE")

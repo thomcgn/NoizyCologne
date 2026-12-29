@@ -59,7 +59,7 @@ class SpecialSourcesIntegrationTests {
         return new EventExtractor.Event(id,title,root+"eventfinder/koeln/events/"+id,List.of("2027-01-09"),"Indie, Emo Party",state,location,new EventPlace("Köln","DE","Luxemburger Straße 32","50674","",null,null,false));
     }
     void found(EventExtractor.@org.jspecify.annotations.NonNull Event event) throws Exception {
-        when(discovery.discoverSpecial(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND",true))));
+        when(discovery.discoverSpecial(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND",true))));
     }
     String candidate() {return requireNonNull(store.jdbc().queryForObject("SELECT id FROM discovery_candidates WHERE source_id=?",String.class,source));}
     void approveSource(boolean approved) throws Exception {
@@ -212,7 +212,7 @@ class SpecialSourcesIntegrationTests {
     @Test void contradictoryDatesInOnePortalBatchRemainVisibleInsteadOfLastPageWinning() throws Exception {
         var first=event("one",party.getName(),blue.getName(),"");
         var second=new EventExtractor.Event(first.identity(),first.title(),first.url(),List.of("2027-01-10"),first.evidence(),"",first.location(),first.place());
-        when(discovery.discoverSpecial(eq(root),any())).thenReturn(List.of(
+        when(discovery.discoverSpecial(eq(root),any(),any())).thenReturn(List.of(
             new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(first),"EVENTS_FOUND",true)),
             new VenueSourceDiscoveryService.Found(URI.create(first.url()),new EventExtractor.Extraction(List.of(second),"EVENTS_FOUND",true))));
         scheduler.scan();
@@ -234,7 +234,7 @@ class SpecialSourcesIntegrationTests {
     }
     @Test void blockedPortalIsReportedAndNeverChangesTheMtcSourceStatus() throws Exception {
         String before=venues.findById(requireNonNull(mtc.getId())).orElseThrow().getDiscoveryStatus();
-        when(discovery.discoverSpecial(eq(root),any())).thenThrow(new EventPageFetcher.FetchFailure("ROBOTS_BLOCKED"));
+        when(discovery.discoverSpecial(eq(root),any(),any())).thenThrow(new EventPageFetcher.FetchFailure("ROBOTS_BLOCKED"));
         scheduler.scan();
         assertThat(sources.list()).anySatisfy(row->assertThat(row).containsEntry("id",source).containsEntry("quality","BLOCKED").containsEntry("status","ROBOTS_BLOCKED"));
         assertThat(venues.findById(requireNonNull(mtc.getId())).orElseThrow().getDiscoveryStatus()).isEqualTo(before);

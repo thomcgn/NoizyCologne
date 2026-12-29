@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import java.time.LocalDate;
 import java.util.*;
 
 /** Global portals have their own source identity; no placeholder venue is created. */
@@ -77,7 +78,7 @@ public class SpecialSourceService {
         if (changed==0) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Sonderquelle nicht gefunden");
     }
     public record ScanResult(int checked,int failed) { }
-    public ScanResult scan(String operation,List<Map<String,Object>> sources,boolean trackProgress) {
+    public ScanResult scan(String operation,List<Map<String,Object>> sources,boolean trackProgress,LocalDate scanDay) {
         int checked=0,failed=0;
         for (var source:sources) {
             DiscoveryProgress.checkInterrupted();
@@ -85,9 +86,10 @@ public class SpecialSourceService {
             if (trackProgress) progress.current(operation,"SPECIAL_SOURCES",Objects.toString(source.get("name"),"").isBlank() ? Objects.toString(source.get("url"),"") : Objects.toString(source.get("name"),""));
             checked++;String id=(String)source.get("id"),root=CanonicalSourceUrl.of((String)source.get("url"));
             try {
-                var found=discovery.discoverSpecial(root,new EventExtractor.Profile((String)source.get("item_selector"),(String)source.get("title_selector"),(String)source.get("date_selector")));
+                var found=discovery.discoverSpecial(root,new EventExtractor.Profile((String)source.get("item_selector"),(String)source.get("title_selector"),(String)source.get("date_selector")),scanDay);
                 List<EventExtractor.@NonNull Event> events=new ArrayList<>();
-                for (var page:found) for (var event:page.extraction().events()) if (events.size()<300) events.add(event);
+                // Keep past evidence until cross-page contradictions have been merged.
+                for (var page:found) events.addAll(page.extraction().events());
                 // Portals are not authoritative cancellation sources; compare only already assigned events.
                 for (var venue:venues.findAll()) {
                     var keys=new HashSet<>(store.jdbc().queryForList("SELECT identity_key FROM discovery_candidates WHERE source_id=? AND venue_id=?",String.class,id,venue.getId()));
@@ -96,7 +98,8 @@ public class SpecialSourceService {
                     if (!observations.isEmpty()) monitor.batch(venue,observations,operation);
                 }
                 var combined=DiscoveryBatchMerger.merge(events.stream().map(event -> new DiscoveryBatchMerger.Input(id,event,false,false)).toList(),"");
-                for (var item:combined) processor.processSpecial(id,item.event(),operation);
+                var current=combined.stream().filter(item -> !DiscoveryDatePolicy.past(item.event(),scanDay)).toList();
+                for (var item:current.stream().limit(300).toList()) processor.processSpecial(id,item.event(),operation);
                 boolean complete=!found.isEmpty() && found.stream().allMatch(page -> page.extraction().complete());
                 boolean clean=found.stream().anyMatch(page -> List.of("EVENTS_FOUND","NO_EVENTS","EXCLUDED_CONCERTS").contains(page.extraction().status())) && found.stream().allMatch(page -> List.of("EVENTS_FOUND","NO_EVENTS","SOURCE_LINKS_FOUND","EXCLUDED_CONCERTS").contains(page.extraction().status()));
                 String status=!events.isEmpty() ? clean ? "EVENTS_FOUND" : "PARTIAL_FAILURE"
@@ -105,7 +108,7 @@ public class SpecialSourceService {
                 if (status.equals("SOURCE_LINKS_FOUND")) status="UNINTERPRETABLE";
                 List<@NonNull String> diagnostics=new ArrayList<>();
                 for (var page:found) {diagnostics.addAll(page.diagnostics());if (!List.of("EVENTS_FOUND","NO_EVENTS","SOURCE_LINKS_FOUND").contains(page.extraction().status())) diagnostics.add(Objects.requireNonNull(page.extraction().status()));}
-                if (found.stream().mapToInt(page -> page.extraction().events().size()).sum()>300) {complete=false;status="PARTIAL_FAILURE";diagnostics.add("EVENT_LIMIT");}
+                if (current.size()>300) {complete=false;status="PARTIAL_FAILURE";diagnostics.add("EVENT_LIMIT");}
                 store.fetched(id,new VenueSourceDiscoveryService.Found(SafeUrls.parse(root),new EventExtractor.Extraction(List.copyOf(events),status,complete),found.stream().anyMatch(page -> page.fetchMethod().equals("BROWSER")) ? "BROWSER" : "HTTP",diagnostics.stream().distinct().limit(20).toList()));
                 store.recordFilterDiagnostics(id);
                 if (!clean || status.equals("PARTIAL_FAILURE")) failed++;
