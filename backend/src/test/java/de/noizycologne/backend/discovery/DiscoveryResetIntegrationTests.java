@@ -124,19 +124,19 @@ class DiscoveryResetIntegrationTests {
     @Test void requestIdIsIdempotentAndPartialFetchFailurePreservesManualDecisions() throws Exception {
         String id=candidate("Unknown Emo Night","Emo DJs");
         importer.review(id,null,LocalDate.of(2027,1,9),"REJECTED","NONE","");
-        when(discovery.discover(anyString(),any())).thenThrow(new EventPageFetcher.FetchFailure("BLOCKED"));
+        when(discovery.discover(anyString(),any(),any())).thenThrow(new EventPageFetcher.FetchFailure("BLOCKED"));
         var request=request(DiscoveryResetService.Mode.RESCAN,false);
         String operation=scheduler.startReset(request);
         assertThat(operation).isEqualTo(request.operationId().toString());
         assertThat(await(operation).get("status")).isEqualTo("PARTIAL");
         assertThat(scheduler.startReset(request)).isEqualTo(operation);
-        verify(discovery,times(1)).discover(anyString(),any());
+        verify(discovery,times(1)).discover(anyString(),any(),any());
         assertThat(store.candidate(id)).containsEntry("status","REJECTED").containsEntry("reason","Manuell abgelehnt");
     }
     @Test void rescanNeverImportsOldEvidenceBeforeAFailedRefresh() throws Exception {
         String id=candidate("Earlier Unknown","");
         store.jdbc().update("INSERT INTO party_series_aliases(party_id,alias) VALUES (?,?)",party.getId(),"Earlier Unknown");
-        when(discovery.discover(anyString(),any())).thenThrow(new EventPageFetcher.FetchFailure("BLOCKED"));
+        when(discovery.discover(anyString(),any(),any())).thenThrow(new EventPageFetcher.FetchFailure("BLOCKED"));
         String operation=scheduler.startReset(request(DiscoveryResetService.Mode.RESCAN,false));
         assertThat(await(operation).get("status")).isEqualTo("PARTIAL");
         assertThat(store.candidate(id)).containsEntry("status","NEEDS_REVIEW");
@@ -146,7 +146,7 @@ class DiscoveryResetIntegrationTests {
     @Test void activeResetBlocksSchedulerAndASecondResetUntilItFinishes() throws Exception {
         var entered=new java.util.concurrent.CountDownLatch(1);
         var release=new java.util.concurrent.CountDownLatch(1);
-        when(discovery.discover(anyString(),any())).thenAnswer(invocation -> {
+        when(discovery.discover(anyString(),any(),any())).thenAnswer(invocation -> {
             entered.countDown();
             if (!release.await(5,java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Test release missing");
             return List.of(new VenueSourceDiscoveryService.Found(java.net.URI.create("https://reset.example/"),new EventExtractor.Extraction(List.of(),"NO_EVENTS")));

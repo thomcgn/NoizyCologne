@@ -20,6 +20,7 @@ import static org.mockito.Mockito.*;
 @SpringBootTest(properties={"noizy.discovery.enabled=false","noizy.discovery.monitor.enabled=false","logging.level.root=WARN"})
 @ActiveProfiles("local")
 class MultiSourceDiscoveryIntegrationTests {
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean DiscoveryDatePolicy dates;
     @Autowired DiscoveryStore store;
     @Autowired org.springframework.web.context.WebApplicationContext context;
     @Autowired DiscoveryScheduler scheduler;
@@ -35,8 +36,9 @@ class MultiSourceDiscoveryIntegrationTests {
     final String root="https://www.mtc-cologne.de/",ticket="https://tickets.example/mtc",platform="https://platform.example/mtc";
     final Set<String> createdParties=new HashSet<>();
     @BeforeEach void setup() throws Exception {
+        doReturn(java.time.LocalDate.of(2026,11,6)).when(dates).today();
         venue=new Venue("MTC Cologne","");venue.configureDiscovery(root,"",true);venue=venues.saveAndFlush(venue);
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),
             new EventExtractor.Extraction(List.of(),"BROWSER_PARTIAL",false),"BROWSER",List.of("ROBOTS_BLOCKED","JAVASCRIPT_ERROR"))));
         configure(ticket,"OFFICIAL_TICKETS",true,1);configure(platform,"PLATFORM",true,2);
     }
@@ -51,7 +53,7 @@ class MultiSourceDiscoveryIntegrationTests {
         return new EventExtractor.Event(id,title,source,List.of(requireNonNull(day)),evidence,state,"MTC Cologne");
     }
     private void source(String url,EventExtractor.@NonNull Event event) throws Exception {
-        when(discovery.discover(eq(url),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(url),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
+        when(discovery.discover(eq(url),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(url),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
     }
     private void known() {
         var party=parties.saveAndFlush(new PartySeries("NEON PARADISE","","#E11D48","manual",null,null,null,null,Set.of(),Set.of()));createdParties.add(party.getId());
@@ -112,7 +114,7 @@ class MultiSourceDiscoveryIntegrationTests {
         known();source(root,event("main1","NEON PARADISE",root,"2026-11-07","Primary announcement",""));
         source(ticket,event("t1","NEON PARADISE",ticket,"2026-11-07","Party",""));
         source(platform,event("p1","NEON PARADISE",platform,"2026-11-07T23:00","Emo, Indie DJs",""));scheduler.scan();
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),
             new EventExtractor.Extraction(List.of(),"BROWSER_PARTIAL",false),"BROWSER",List.of("ROBOTS_BLOCKED"))));
         scheduler.scan();scheduler.scan();
         assertThat(store.jdbc().queryForMap("SELECT status FROM discovery_candidates WHERE venue_id=?",venue.getId())).containsEntry("status","IMPORTED");
@@ -132,7 +134,7 @@ class MultiSourceDiscoveryIntegrationTests {
     @Test void disabledSourcesStayUnusedAndOneFailedSourceDoesNotStopAnother() throws Exception {
         configure(platform,"PLATFORM",false,2);known();
         source(ticket,event("t1","NEON PARADISE",ticket,"2026-11-07","Emo",""));scheduler.scan();
-        verify(discovery,never()).discover(eq(platform),any());
+        verify(discovery,never()).discover(eq(platform),any(),any());
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isEqualTo(1);
     }
     @Test void manualPortfolioApprovalSavesSelectedStandardsAndWaitsForCalendarConfirmation() throws Exception {

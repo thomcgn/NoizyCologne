@@ -6,7 +6,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.*;
 import static org.mockito.Mockito.*;
 import static org.assertj.core.api.Assertions.*;
@@ -18,6 +20,7 @@ class EventCardIntegrationTests {
     @MockitoBean EventPageFetcher http;
     @MockitoBean BrowserPageRenderer browser;
     @Autowired DiscoveryScheduler scheduler;
+    @MockitoSpyBean DiscoveryDatePolicy dates;
     @Autowired DiscoveryStore store;
     @Autowired DiscoveryKeywordService keywords;
     @Autowired EventImportService importer;
@@ -25,6 +28,8 @@ class EventCardIntegrationTests {
     Venue venue;String rule;
     final URI root=URI.create("https://cards.example/club");
     @BeforeEach void setup() throws Exception {
+        // The recorded November programme is being scanned as of its original week.
+        doReturn(LocalDate.of(2026,11,6)).when(dates).today();
         venue=new Venue("Card fixture","");venue.configureDiscovery(root.toString(),"",true);venue=venues.saveAndFlush(venue);
         rule=keywords.save(null,"Karneval","Karneval-Testausschluss",true);
         when(http.robotsAllowed(any(),any())).thenReturn(true);

@@ -41,7 +41,7 @@ class RecurrencePlanningIntegrationTests {
     final String root="https://recurrence.example/";
     @BeforeEach void setup() throws Exception {
         venue=new Venue("Bestätigter Partyclub","");venue.configureDiscovery(root,"",true);venue=venues.saveAndFlush(venue);
-        when(discovery.discover(eq(root),any())).thenReturn(List.of());
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of());
     }
     @AfterEach void cleanup() {
         store.jdbc().update("DELETE FROM calendar_entries WHERE location_id=?",venue.getId());
@@ -64,7 +64,7 @@ class RecurrencePlanningIntegrationTests {
     private String date(Map<String,Object> row) { return requireNonNull(row.get("event_date")).toString(); }
     private void scan(String title,String day,List<@NonNull String> starts,String state) throws Exception {
         var event=new EventExtractor.Event("edition-"+day,title,root+"events/"+day,starts,"Eintritt: 12 €",state,venue.getName());
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
         scheduler.scan();
     }
     @Test void monthlyPlansAreUnconfirmedIdempotentAndCannotReceivePublicationApproval() {
@@ -121,7 +121,7 @@ class RecurrencePlanningIntegrationTests {
     @Test void relativeStartsAndExplicitFreeAdmissionOverridePlannedDefaultsWithoutInventingTime() throws Exception {
         var party=create(rule("weekly",6,null));var first=requireNonNull(entries(party.id()).getFirst());String day=date(first);
         var event=new EventExtractor.Event("relative-"+day,"BallroomBlitz! mit ROMAN EMPIRE",root+"relative",List.of(requireNonNull(day)),"Beginn nach dem Konzert; Eintritt: frei","",venue.getName());
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
         scheduler.scan();
         var confirmed=store.jdbc().queryForMap("SELECT * FROM calendar_entries WHERE id=?",id(first));
         assertThat(confirmed).containsEntry("event_status","ACTIVE").containsEntry("start_time",null).containsEntry("entry_price","Eintritt frei");

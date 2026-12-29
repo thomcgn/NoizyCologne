@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.io.IOException;
 import java.net.URI;
@@ -37,6 +38,7 @@ class ExternalCalendarIntegrationTests {
 
     @Autowired DiscoveryStore store;
     @Autowired DiscoveryScheduler scheduler;
+    @MockitoSpyBean DiscoveryDatePolicy dates;
     @Autowired DiscoveryGeographyService geography;
     @Autowired VenueRepository venues;
     @Autowired PartySeriesRepository parties;
@@ -48,6 +50,8 @@ class ExternalCalendarIntegrationTests {
     PartySeries party;
 
     @BeforeEach void setup() throws IOException {
+        // The dated ICS fixture is replayed before its scheduled occurrence.
+        doReturn(LocalDate.of(2026,11,27)).when(dates).today();
         venue=venues.saveAndFlush(new Venue("Blue Shell "+UUID.randomUUID(),""));
         party=parties.saveAndFlush(new PartySeries("Indie Party "+UUID.randomUUID(),"","#E11D48","manual",null,null,null,null,java.util.Set.of(),java.util.Set.of()));
         approved=addSource("Freigegebener Kalender",APPROVED_URI.toString(),true,true);
@@ -62,7 +66,7 @@ class ExternalCalendarIntegrationTests {
         when(fetcher.robotsAllowed(any(URI.class),anyMap())).thenReturn(true);
         when(fetcher.fetch(APPROVED_URI)).thenReturn(new EventPageFetcher.Page(APPROVED_URI,body,"text/calendar"));
         when(fetcher.fetch(UNAPPROVED_URI)).thenReturn(new EventPageFetcher.Page(UNAPPROVED_URI,body,"text/calendar"));
-        when(discovery.discoverSpecial(any(),any())).thenReturn(List.of());
+        when(discovery.discoverSpecial(any(),any(),any())).thenReturn(List.of());
         // Confirm the venue from exactly the feed evidence the scan will see;
         // a bare city name is deliberately not accepted as a Cologne address.
         var parsed=ExternalCalendarParser.parse("ICS",body,APPROVED_URI);

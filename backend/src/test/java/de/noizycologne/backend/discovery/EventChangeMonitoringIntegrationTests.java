@@ -50,7 +50,7 @@ class EventChangeMonitoringIntegrationTests {
         return new EventExtractor.Event("uid-"+venue.getId(),title,root+"events/stable",List.of(date+"T23:00:00"),"Offizielle Partyankündigung",state,venue.getName());
     }
     void scan(EventExtractor.@org.jspecify.annotations.NonNull Event event) throws Exception {
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));scheduler.scan();
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));scheduler.scan();
     }
     String imported() { return store.jdbc().queryForObject("SELECT id FROM calendar_entries WHERE location_id=?",String.class,venue.getId()); }
     Map<String,Object> change(String kind) { return store.jdbc().queryForMap("SELECT * FROM event_changes WHERE venue_id=? AND kind=? ORDER BY created_at LIMIT 1",venue.getId(),kind); }
@@ -103,9 +103,9 @@ class EventChangeMonitoringIntegrationTests {
     @Test void replacementDoesNotOverwritePartyAndTwoEventsAreNotAReplacement() throws Exception {
         var old=event(party.getName(),day,"");scan(old);String entry=imported();
         var replacement=new EventExtractor.Event("new-id","Neon Paradise",root+"events/neon",List.of(day+"T23:00:00"),"Emo Party","",venue.getName());
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(old,replacement),"EVENTS_FOUND"))));scheduler.scan();
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(old,replacement),"EVENTS_FOUND"))));scheduler.scan();
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM event_changes WHERE venue_id=? AND kind='POSSIBLE_REPLACEMENT'",Long.class,venue.getId())).isZero();
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(replacement),"EVENTS_FOUND"))));scheduler.scan();
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(replacement),"EVENTS_FOUND"))));scheduler.scan();
         assertThat(change("POSSIBLE_REPLACEMENT").get("calendar_entry_id")).isEqualTo(entry);
         assertThat(store.jdbc().queryForObject("SELECT party_id FROM calendar_entries WHERE id=?",String.class,entry)).isEqualTo(party.getId());
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Long.class,venue.getId())).isEqualTo(1L);

@@ -187,7 +187,7 @@ class DiscoveryExclusionIntegrationTests {
     @Test void knownVenueKeywordHitIsArchivedAcrossScansUnlessExplicitlyReopened() {
         keywords.save(rule,"Karneval","Karneval",true);
         var event=new EventExtractor.Event("11-11-karneval","11.11. KARNEVAL",
-            "https://keyword.example/karneval",List.of("2026-11-11"),"Clubparty","","");
+            "https://keyword.example/karneval",List.of("2027-11-11"),"Clubparty","","");
         processor.process(venue,official,event,parties.findAll(),Map.of(),List.of("Emo"),false);
         String id=requireNonNull(store.jdbc().queryForObject(
             "SELECT id FROM discovery_candidates WHERE venue_id=? AND title='11.11. KARNEVAL'",

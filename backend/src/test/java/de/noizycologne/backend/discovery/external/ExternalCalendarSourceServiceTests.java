@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.io.IOException;
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +54,7 @@ class ExternalCalendarSourceServiceTests {
     @Test void configGatePreventsListingAndFetching() {
         var service=service(false);
         assertThat(service.list()).isEmpty();
-        var result=service.scan("operation",List.of(SOURCE),false);
+        var result=service.scan("operation",List.of(SOURCE),false,LocalDate.of(2026,12,4));
         assertThat(result.checked()).isZero();
         assertThat(result.skipped()).isZero();
         verifyNoInteractions(fetcher,processor);
@@ -62,9 +63,9 @@ class ExternalCalendarSourceServiceTests {
     @Test void unapprovedOrDisabledRowsAreNeverFetched() throws IOException {
         var service=service(true);
         when(jdbc.queryForList(Objects.requireNonNull(anyString()),any(Object.class))).thenReturn(List.of(row(true,false,SAFE_URL)));
-        assertThat(service.scan("operation",List.of(SOURCE),false).skipped()).isEqualTo(1);
+        assertThat(service.scan("operation",List.of(SOURCE),false,LocalDate.of(2026,12,4)).skipped()).isEqualTo(1);
         when(jdbc.queryForList(Objects.requireNonNull(anyString()),any(Object.class))).thenReturn(List.of(row(false,true,SAFE_URL)));
-        assertThat(service.scan("operation",List.of(SOURCE),false).skipped()).isEqualTo(1);
+        assertThat(service.scan("operation",List.of(SOURCE),false,LocalDate.of(2026,12,4)).skipped()).isEqualTo(1);
         verify(fetcher,never()).fetch(any());
         verify(fetcher,never()).robotsAllowed(any(),any());
         verifyNoInteractions(processor);
@@ -74,7 +75,7 @@ class ExternalCalendarSourceServiceTests {
         var service=service(true);
         when(jdbc.queryForList(Objects.requireNonNull(anyString()),any(Object.class)))
             .thenReturn(List.of(row(true,true,"http://127.0.0.1/calendar.ics")));
-        var result=service.scan("operation",List.of(SOURCE),false);
+        var result=service.scan("operation",List.of(SOURCE),false,LocalDate.of(2026,12,4));
         assertThat(result.checked()).isEqualTo(1);
         assertThat(result.skipped()).isEqualTo(1);
         assertThat(result.failed()).isZero();
@@ -90,13 +91,18 @@ class ExternalCalendarSourceServiceTests {
             BEGIN:VCALENDAR
             VERSION:2.0
             BEGIN:VEVENT
+            UID:past@example.org
+            DTSTART:20261203T230000
+            SUMMARY:Past Party
+            END:VEVENT
+            BEGIN:VEVENT
             UID:unit@example.org
             DTSTART:20261204T200000
             SUMMARY:Indie Party
             END:VEVENT
             END:VCALENDAR
             ""","text/calendar"));
-        var result=service.scan("operation",List.of(SOURCE),false);
+        var result=service.scan("operation",List.of(SOURCE),false,LocalDate.of(2026,12,4));
         assertThat(result.checked()).isEqualTo(1);
         assertThat(result.skipped()).isZero();
         assertThat(result.failed()).isZero();
@@ -109,7 +115,7 @@ class ExternalCalendarSourceServiceTests {
         var service=service(true);
         when(jdbc.queryForList(Objects.requireNonNull(anyString()),any(Object.class))).thenReturn(List.of(row(true,true,SAFE_URL)));
         when(fetcher.robotsAllowed(any(URI.class),anyMap())).thenReturn(false);
-        var result=service.scan("operation",List.of(SOURCE),false);
+        var result=service.scan("operation",List.of(SOURCE),false,LocalDate.of(2026,12,4));
         assertThat(result.failed()).isEqualTo(1);
         verify(fetcher,never()).fetch(any());
         verifyNoInteractions(processor);

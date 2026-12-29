@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -30,11 +31,15 @@ public final class ExternalCalendarParser {
     public record Parsed(EventExtractor.Extraction extraction, List<@NonNull String> diagnostics) { }
 
     public static Parsed parse(@NonNull String format,@Nullable String body,@NonNull URI source) {
+        return parse(format,body,source,null);
+    }
+
+    public static Parsed parse(@NonNull String format,@Nullable String body,@NonNull URI source,@Nullable LocalDate scanDay) {
         if (!"ICS".equals(format) && !"JSON".equals(format)) return failure("UNSUPPORTED_FORMAT", "Nicht unterstütztes Kalenderformat");
         String text=Objects.requireNonNull(body==null ? "" : body);
         if (text.length()>MAX_BODY_CHARS) return failure("RESPONSE_TOO_LARGE", "Kalenderantwort überschreitet das Größenlimit");
         if ("JSON".equals(format) && EventCalendarAppAdapter.supports(source)) {
-            var parsed=EventCalendarAppAdapter.parse(text,source);
+            var parsed=EventCalendarAppAdapter.parse(text,source,scanDay);
             return new Parsed(parsed.extraction(),parsed.diagnostics());
         }
         return "ICS".equals(format) ? ics(text,source) : json(text,source);

@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 @ActiveProfiles("local")
 class DiscoveryIntegrationTests {
     @Autowired org.springframework.web.context.WebApplicationContext context;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean DiscoveryDatePolicy dates;
     @Autowired DiscoveryStore store;
     @Autowired DiscoveryScheduler scheduler;
     @Autowired VenueRepository venues;
@@ -30,6 +31,7 @@ class DiscoveryIntegrationTests {
     Venue venue; PartySeries party;
     String root="https://new-club.example/";
     @BeforeEach void setup() {
+        doReturn(java.time.LocalDate.of(2026,11,6)).when(dates).today();
         venue=new Venue("Unbekannter Club " + UUID.randomUUID(), ""); venue.configureDiscovery(root,"",true); venue=venues.saveAndFlush(venue);
         party=parties.saveAndFlush(new PartySeries("Indie Party " + UUID.randomUUID(),"","#E11D48","manual",null,null,null,null,Set.of(),Set.of()));
     }
@@ -45,11 +47,22 @@ class DiscoveryIntegrationTests {
         return new EventExtractor.Event(identity,title,root+"events/one",date==null ? List.of() : List.of(date),"Indie Party",state,"");
     }
     void found(EventExtractor.@org.jspecify.annotations.NonNull Event event) throws Exception {
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(event),"EVENTS_FOUND"))));
     }
 
     void foundEvents(List<EventExtractor.@org.jspecify.annotations.NonNull Event> events) throws Exception {
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(events,"EVENTS_FOUND"))));
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(events,"EVENTS_FOUND"))));
+    }
+    @Test void scanSkipsPastEventsAndKeepsTodayAndConflictingDays() throws Exception {
+        var yesterday=event("past",party.getName(),"2026-11-05T23:00","");
+        var today=event("today",party.getName(),"2026-11-06T00:01","");
+        var ambiguous=new EventExtractor.Event("ambiguous","Unklare Clubnacht",root,List.of("2026-11-05","2026-11-07"),"Genre: Indie","","");
+        foundEvents(List.of(yesterday,today,ambiguous));
+        scheduler.scan();
+        var rows=store.jdbc().queryForList("SELECT event_date,title FROM discovery_candidates WHERE venue_id=?",venue.getId());
+        assertThat(rows).hasSize(2).noneMatch(row -> java.sql.Date.valueOf("2026-11-05").equals(row.get("event_date")));
+        assertThat(rows).anyMatch(row -> java.sql.Date.valueOf("2026-11-06").equals(row.get("event_date")));
+        assertThat(rows).anyMatch(row -> row.get("event_date")==null && "Unklare Clubnacht".equals(row.get("title")));
     }
     @Test void programmeYearResolutionUpdatesLegacyRowsAndPreservesManualRejectedAndImportedDecisions() throws Exception {
         String html;
@@ -235,10 +248,10 @@ class DiscoveryIntegrationTests {
         scheduler.scan(); assertThat(store.candidate((String)c.get("id")).get("status")).isEqualTo("IMPORTED");
     }
     @Test void failedVenueDoesNotBlockOthersAndRunsArePersisted() throws Exception {
-        when(discovery.discover(eq(root),any())).thenThrow(new EventPageFetcher.FetchFailure("BLOCKED"));
+        when(discovery.discover(eq(root),any(),any())).thenThrow(new EventPageFetcher.FetchFailure("BLOCKED"));
         var second=new Venue("Zweiter Club " + UUID.randomUUID(),""); second.configureDiscovery("https://other.example/","",true); second=venues.saveAndFlush(second);
         try {
-            when(discovery.discover(eq("https://other.example/"),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create("https://other.example/"),new EventExtractor.Extraction(List.of(),"NO_EVENTS"))));
+            when(discovery.discover(eq("https://other.example/"),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create("https://other.example/"),new EventExtractor.Extraction(List.of(),"NO_EVENTS"))));
             scheduler.scan();
             assertThat(venues.findById(second.getId()).orElseThrow().getDiscoveryStatus()).isEqualTo("NO_EVENTS");
             assertThat(store.jdbc().queryForObject("SELECT status FROM discovery_runs ORDER BY started_at DESC LIMIT 1",String.class)).isEqualTo("PARTIAL");
@@ -256,20 +269,20 @@ class DiscoveryIntegrationTests {
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isEqualTo(1);
     }
     @Test void contradictoryBatchIsCheckedBeforeAnyAutomaticImport() throws Exception {
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(
                 List.of(event("same-event",party.getName(),"2027-01-08",""),event("same-event",party.getName(),"2027-01-09","")),"EVENTS_FOUND"))));
         scheduler.scan();
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isZero();
         assertThat(store.jdbc().queryForObject("SELECT status FROM discovery_candidates WHERE venue_id=?",String.class,venue.getId())).isEqualTo("NEEDS_INQUIRY");
         store.jdbc().update("DELETE FROM discovery_candidates WHERE venue_id=?",venue.getId());
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(
                 List.of(event("same-event",party.getName(),"2027-01-09","EventCancelled"),event("same-event",party.getName(),"2027-01-09","EventScheduled")),"EVENTS_FOUND"))));
         scheduler.scan();
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isZero();
         assertThat(store.jdbc().queryForObject("SELECT status FROM discovery_candidates WHERE venue_id=?",String.class,venue.getId())).isEqualTo("NEEDS_INQUIRY");
     }
     @Test void contradictoryTimesInOneBatchNeverCreateACalendarEntry() throws Exception {
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(
             List.of(event("same-event",party.getName(),"2027-01-09T22:00",""),
                 event("same-event",party.getName(),"2027-01-09T23:00","")),"EVENTS_FOUND"))));
         scheduler.scan();
@@ -293,7 +306,7 @@ class DiscoveryIntegrationTests {
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isBadRequest());
     }
     @Test void navigationStatusDoesNotHideExplicitEmptyCalendar() throws Exception {
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(
             new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(),"SOURCE_LINKS_FOUND")),
             new VenueSourceDiscoveryService.Found(URI.create(root+"programm"),new EventExtractor.Extraction(List.of(),"NO_EVENTS"))));
         scheduler.scan();
@@ -408,7 +421,7 @@ class DiscoveryIntegrationTests {
     @Test void independentStableIdentitiesAndDifferentTimesInOneSeriesStaySeparateAcrossScans() throws Exception {
         var early=event("early",party.getName(),"2027-01-09T20:00","");
         var late=event("late",party.getName(),"2027-01-09T23:00","");
-        when(discovery.discover(eq(root),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(early,late),"EVENTS_FOUND"))));
+        when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(List.of(early,late),"EVENTS_FOUND"))));
         scheduler.scan();scheduler.scan();
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isEqualTo(2);
         assertThat(store.jdbc().queryForList("SELECT status FROM discovery_candidates WHERE venue_id=?",String.class,venue.getId())).containsExactlyInAnyOrder("IMPORTED","IMPORTED");

@@ -55,6 +55,16 @@ class EventCalendarAppAdapterTests {
         assertThat(ExternalCalendarParser.parse("JSON",feed(EVENT),SOURCE).extraction()).isEqualTo(parsed.extraction());
     }
 
+    @Test void historicalWidgetEntriesCannotCrowdOutUpcomingEvents() {
+        String old=EVENT.replace("1798232400","1648328400")
+            .replace("2026-12-25T22:00:00","2022-03-26T22:00:00");
+        String body=feed((old+",").repeat(250)+EVENT);
+        var parsed=EventCalendarAppAdapter.parse(body,SOURCE,LocalDate.of(2026,12,25));
+        assertThat(parsed.extraction().events()).hasSize(200);
+        assertThat(Objects.requireNonNull(parsed.extraction().events().getFirst()).starts()).containsExactly("2026-12-25T21:00:00Z");
+        assertThat(parsed.extraction().complete()).isFalse();
+    }
+
     @Test void contradictoryDescriptionAndUtcTimeCannotBeVerified() {
         for (String eventBody:new String[] {EVENT.replace("Ab 22 Uhr","Ab 14 Uhr"),
                 EVENT.replace("2026-12-25T22:00:00","2026-12-25T14:00:00")}) {

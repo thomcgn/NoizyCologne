@@ -34,8 +34,8 @@ class DiscoveryProgressIntegrationTests {
         enabledVenues=store.jdbc().queryForList("SELECT id FROM venues WHERE discovery_enabled",String.class);
         store.jdbc().update("UPDATE discovery_sources SET enabled=false");
         store.jdbc().update("UPDATE venues SET discovery_enabled=false");
-        when(discovery.discoverSpecial(anyString(),any())).thenAnswer(call -> empty(call.getArgument(0,String.class)));
-        when(discovery.discover(anyString(),any())).thenAnswer(call -> empty(call.getArgument(0,String.class)));
+        when(discovery.discoverSpecial(anyString(),any(),any())).thenAnswer(call -> empty(call.getArgument(0,String.class)));
+        when(discovery.discover(anyString(),any(),any())).thenAnswer(call -> empty(call.getArgument(0,String.class)));
     }
     private List<VenueSourceDiscoveryService.@NonNull Found> empty(String url) {
         return List.of(new VenueSourceDiscoveryService.Found(URI.create(url),new EventExtractor.Extraction(List.of(),"NO_EVENTS",true)));
@@ -66,8 +66,8 @@ class DiscoveryProgressIntegrationTests {
         source("A Fehler",a,true);source("B Wartet",b,true);source("C Aus", "https://disabled-progress.example/",false);
         venue("Aktive Location",location,true);venue("Inaktive Location","https://disabled-venue.example/",false);
         var entered=new CountDownLatch(1);
-        when(discovery.discoverSpecial(eq(a),any())).thenThrow(new java.io.IOException("Fixture fetch failure"));
-        when(discovery.discoverSpecial(eq(b),any())).thenAnswer(call -> {entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new AssertionError("Fixture release missing");return empty(b);});
+        when(discovery.discoverSpecial(eq(a),any(),any())).thenThrow(new java.io.IOException("Fixture fetch failure"));
+        when(discovery.discoverSpecial(eq(b),any(),any())).thenAnswer(call -> {entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new AssertionError("Fixture release missing");return empty(b);});
         assertThat(scheduler.start()).isTrue();
         try {
             assertThat(entered.await(10,TimeUnit.SECONDS)).isTrue();
@@ -80,16 +80,16 @@ class DiscoveryProgressIntegrationTests {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.completedUnits").value(1));
             release.countDown();
             assertThat(finished(id)).containsEntry("status","PARTIAL").containsEntry("progressPercent",100).containsEntry("completedUnits",3).containsEntry("failedUnits",1);
-            verify(discovery,never()).discoverSpecial(eq("https://disabled-progress.example/"),any());
-            verify(discovery,never()).discover(eq("https://disabled-venue.example/"),any());
+            verify(discovery,never()).discoverSpecial(eq("https://disabled-progress.example/"),any(),any());
+            verify(discovery,never()).discover(eq("https://disabled-venue.example/"),any(),any());
         } finally {release.countDown();}
     }
     @Test void interruptionKeepsOnlyCompletedUnitsAndNeverBecomesOneHundredPercent() throws Exception {
         source("A Fertig",a,true);source("B Abbruch",b,true);venue("Nicht bearbeitet",location,true);
-        when(discovery.discoverSpecial(eq(b),any())).thenThrow(new CancellationException("Fixture interruption"));
+        when(discovery.discoverSpecial(eq(b),any(),any())).thenThrow(new CancellationException("Fixture interruption"));
         scheduler.scan();
         assertThat(latest()).containsEntry("status","INTERRUPTED").containsEntry("phase","INTERRUPTED").containsEntry("completedUnits",1).containsEntry("failedUnits",0).containsEntry("progressPercent",33);
-        verify(discovery,never()).discover(eq(location),any());
+        verify(discovery,never()).discover(eq(location),any(),any());
     }
     @Test void emptyScanFinishesAndStaleOperationRetainsItsLastRealProgress() {
         String previous=UUID.randomUUID().toString();
@@ -105,7 +105,7 @@ class DiscoveryProgressIntegrationTests {
         assertThat(scheduler.startChanges()).isTrue();
         String id=Objects.toString(latest().get("id"));
         assertThat(finished(id)).containsEntry("kind","MONITOR").containsEntry("totalUnits",1).containsEntry("completedUnits",1).containsEntry("progressPercent",100);
-        verify(discovery,never()).discover(eq("https://no-upcoming.example/"),any());
+        verify(discovery,never()).discover(eq("https://no-upcoming.example/"),any(),any());
     }
     @Test void reevaluationDoesNotPretendToBeARegularScan() throws Exception {
         var preview=resets.preview(new DiscoveryResetService.Selection(DiscoveryResetService.Mode.ALL,false));

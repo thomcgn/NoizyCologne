@@ -4,6 +4,8 @@ import org.jspecify.annotations.NonNull;
 import org.jsoup.Jsoup;
 import org.springframework.stereotype.Service;
 import java.net.URI;
+import java.time.LocalDate;
+import org.jspecify.annotations.Nullable;
 import java.util.*;
 import java.io.IOException;
 
@@ -34,13 +36,19 @@ public class VenueSourceDiscoveryService {
     }
     /** Calendar navigation before details, one host, depth <= 2, at most 8 pages and 200 inspected links/page. */
     public List<@NonNull Found> discover(String input, EventExtractor.Profile profile) throws IOException {
-        return discover(input,profile,false);
+        return discover(input,profile,false,null);
     }
     /** Independent portals may expose labelled event links before any dates can be extracted. */
     public List<@NonNull Found> discoverSpecial(String input,EventExtractor.Profile profile) throws IOException {
-        return discover(input,profile,true);
+        return discover(input,profile,true,null);
     }
-    private List<@NonNull Found> discover(String input,EventExtractor.Profile profile,boolean independent) throws IOException {
+    public List<@NonNull Found> discover(String input,EventExtractor.Profile profile,LocalDate scanDay) throws IOException {
+        return discover(input,profile,false,scanDay);
+    }
+    public List<@NonNull Found> discoverSpecial(String input,EventExtractor.Profile profile,LocalDate scanDay) throws IOException {
+        return discover(input,profile,true,scanDay);
+    }
+    private List<@NonNull Found> discover(String input,EventExtractor.Profile profile,boolean independent,@Nullable LocalDate scanDay) throws IOException {
         URI root = SafeUrls.parse(independent?CanonicalSourceUrl.of(input):input);
         record Step(URI url, int depth, boolean detail,boolean browserPass) {
             Step(URI url,int depth,boolean detail) {this(url,depth,detail,false);}
@@ -81,7 +89,7 @@ public class VenueSourceDiscoveryService {
                 if(step.browserPass()) found.removeIf(previous -> previous.url().equals(step.url()) && previous.fetchMethod().equals("HTTP"));
                 List<EventExtractor.@NonNull Event> embeddedEvents=new ArrayList<>();
                 if (EventCalendarAppAdapter.supports(page.url()) && page.contentType().contains("json")) {
-                    var parsed=EventCalendarAppAdapter.parse(page.body(),page.url());
+                    var parsed=EventCalendarAppAdapter.parse(page.body(),page.url(),scanDay);
                     found.add(new Found(page.url(),parsed.extraction(),"HTTP",parsed.diagnostics()));
                     continue;
                 }
