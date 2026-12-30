@@ -151,6 +151,50 @@ public class EventCandidateProcessor {
         return java.util.stream.Stream.concat(before.starts().stream(),current.starts().stream())
             .map(EventNormalizer::time).filter(Objects::nonNull).distinct().count()<=1;
     }
+    /**
+     * A dated legacy listing without a source identity could survive beside an undated
+     * card with a detail URL. Reclassify only an exactly corroborated, untouched
+     * automatic observation when that occurrence receives explicit concert evidence.
+     * The venue assignment may be wrong (e.g. a shared programme of several halls);
+     * compare the reported venue instead. Never infer a concert from a similar title.
+     */
+    private void reconcileConcertListingShadows(Venue venue,String sourceId,EventExtractor.Event event,
+            LocalDate date,String fingerprint,boolean approved,String operation) {
+        if (!approved || date==null || event.identity().isBlank() || event.location().isBlank()) return;
+        var type=PartyOnlyPolicy.classify(event,false);
+        if (type.type()!=EventTypeClassifier.Type.CONCERT || event.sourceCategories().isEmpty()) return;
+        var times=event.starts().stream().map(EventNormalizer::time).distinct().toList();
+        if (times.size()!=1 || times.getFirst()==null) return;
+        var time=times.getFirst();
+        if (!Boolean.TRUE.equals(store.jdbc().queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM discovery_sources WHERE id=? AND source_type='OFFICIAL' AND enabled)",Boolean.class,sourceId))) return;
+        var shadows=store.jdbc().queryForList("""
+            SELECT * FROM discovery_candidates WHERE venue_id=? AND source_id=? AND event_date=? AND start_time=?
+             AND decision_origin='AUTOMATIC' AND status IN ('NEEDS_INQUIRY','NEEDS_REVIEW')
+             AND calendar_entry_id IS NULL AND party_id IS NULL AND inquiry_status='NONE'
+             AND raw_event IS NOT NULL
+            """,venue.getId(),sourceId,date,time);
+        for (var shadow:shadows) {
+            var old=evaluator.event(shadow);
+            if (!old.identity().isBlank() || !EventNormalizer.text(old.title()).equals(EventNormalizer.text(event.title()))
+                    || !EventNormalizer.text(old.location()).replace(" ","").equals(EventNormalizer.text(event.location()).replace(" ",""))
+                    || old.place().merge(event.place()).conflicting()
+                    || !Objects.equals(EventChangeMonitor.date(old),date)
+                    || !old.starts().stream().map(EventNormalizer::time).distinct().toList().equals(times)
+                    || PartyOnlyPolicy.classify(old,false).type()!=EventTypeClassifier.Type.UNKNOWN) continue;
+            String id=(String)shadow.get("id");
+            String reason="Konzert statt Clubparty: "+type.reason();
+            store.jdbc().update("""
+                UPDATE discovery_candidates SET previous_status=status,status='IGNORED',matching_class='IGNORED',
+                 reason=?,automatic_reason=?,raw_event=?,fingerprint=?,source_url=?,evidence=?,
+                 matcher_version=?,evaluated_at=now(),last_seen_at=now(),last_evaluation_id=?,updated_at=now()
+                WHERE id=?
+                """,reason,reason,evaluator.raw(event),fingerprint,SafeUrls.parse(event.url()).toString(),event.evidence(),EventMatcher.VERSION,operation,id);
+            keywords.remember(id,event);
+            store.audit(id,(String)shadow.get("status"),operation,(String)shadow.get("matching_class"));
+            if(operation!=null) monitor.rememberOrigin(id,sourceId,event,operation);
+        }
+    }
     public void process(Venue venue,String sourceId,EventExtractor.Event sourceEvent,List<@NonNull PartySeries> known,
             Map<String,List<String>> aliases,List<String> genres,boolean approved,String operation) {
         var event=EventPrivacy.safe(sourceEvent);
@@ -160,12 +204,13 @@ public class EventCandidateProcessor {
         catch (IllegalArgumentException e) { url=store.jdbc().queryForObject("SELECT url FROM discovery_sources WHERE id=?",String.class,sourceId); }
         String identity=EventNormalizer.hash(event.identity().isBlank() ? EventNormalizer.text(event.title())+"|"+event.starts() : event.identity());
         String fingerprint=EventNormalizer.hash(event.title()+event.starts()+event.state()+event.evidence()+(event.sourceCategories().isEmpty()?"":"|"+event.sourceCategories().stream().sorted().distinct().toList()));
+        var dates=event.starts().stream().map(EventNormalizer::date).distinct().toList();
+        LocalDate date=dates.size()==1 ? dates.getFirst() : null;
+        reconcileConcertListingShadows(venue,sourceId,event,date,fingerprint,approved,operation);
         List<Map<String,Object>> previous=store.jdbc().queryForList("""
             SELECT c.* FROM discovery_candidates c WHERE c.venue_id=? AND
             (c.identity_key=? OR c.id IN (SELECT candidate_id FROM discovery_candidate_identities WHERE venue_id=? AND identity_key=?))
             """,venue.getId(),identity,venue.getId(),identity);
-        var dates=event.starts().stream().map(EventNormalizer::date).distinct().toList();
-        LocalDate date=dates.size()==1 ? dates.getFirst() : null;
         // A resolved year changes the fallback hash. Reuse only an unambiguous source/day occurrence.
         if(previous.isEmpty() && date!=null) {
             List<Map<String,Object>> matches=new ArrayList<>();boolean unknownRelative=false;
