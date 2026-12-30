@@ -53,6 +53,30 @@ class DiscoveryIntegrationTests {
     void foundEvents(List<EventExtractor.@org.jspecify.annotations.NonNull Event> events) throws Exception {
         when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(events,"EVENTS_FOUND"))));
     }
+    @Test void refreshedConcertCategoryArchivesOldAutomaticListingShadowDespiteLocationConflict() throws Exception {
+        String title="Tour Artist";
+        String detail=root+"events/tour-artist";
+        String day="2027-03-16";
+        var legacy=new EventExtractor.Event("",title,root,List.of(day+"T18:00:00Z"),"","SOURCE_CONFLICT","Second Hall");
+        var oldCard=new EventExtractor.Event(detail,title,detail,List.of(),"","","",EventPlace.empty(),List.of("konzert"));
+        var separate=new EventExtractor.Event("",title,root,List.of(day+"T21:00"),"","","Second Hall");
+        var manual=new EventExtractor.Event("", "Manual Artist",root,List.of(day+"T19:00"),"","","Second Hall");
+        foundEvents(List.of(legacy,oldCard,separate,manual));scheduler.scan();
+        var dated=store.jdbc().queryForMap("SELECT * FROM discovery_candidates WHERE venue_id=? AND title=? AND start_time='19:00'",venue.getId(),title);
+        var manualRow=store.jdbc().queryForMap("SELECT * FROM discovery_candidates WHERE venue_id=? AND title='Manual Artist'",venue.getId());
+        store.jdbc().update("UPDATE discovery_candidates SET decision_origin='MANUAL' WHERE id=?",manualRow.get("id"));
+        assertThat(dated).containsEntry("status","NEEDS_INQUIRY");
+        var refreshed=new EventExtractor.Event(detail,title,detail,List.of(day+"T19:00"),"","SOURCE_CONFLICT","Second Hall",EventPlace.empty(),List.of("konzert"));
+        var refreshedManual=new EventExtractor.Event(root+"events/manual","Manual Artist",root+"events/manual",List.of(day+"T19:00"),"","SOURCE_CONFLICT","Second Hall",EventPlace.empty(),List.of("konzert"));
+        foundEvents(List.of(refreshed,refreshedManual));scheduler.scan();scheduler.scan();
+        var stored=store.candidate((String)dated.get("id"));
+        assertThat(stored).containsEntry("status","IGNORED").containsEntry("matching_class","IGNORED");
+        assertThat(evaluation.event(stored).sourceCategories()).containsExactly("konzert");
+        assertThat(store.jdbc().queryForObject("SELECT status FROM discovery_candidates WHERE venue_id=? AND title=? AND start_time='21:00'",String.class,venue.getId(),title)).isEqualTo("NEEDS_INQUIRY");
+        assertThat(store.candidate((String)manualRow.get("id"))).containsEntry("decision_origin","MANUAL").containsEntry("status","NEEDS_INQUIRY");
+        assertThat(store.candidates("RELEVANT")).noneMatch(row -> Objects.equals(dated.get("id"),row.get("id")));
+        assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isZero();
+    }
     @Test void scanSkipsPastEventsAndKeepsTodayAndConflictingDays() throws Exception {
         var yesterday=event("past",party.getName(),"2026-11-05T23:00","");
         var today=event("today",party.getName(),"2026-11-06T00:01","");
