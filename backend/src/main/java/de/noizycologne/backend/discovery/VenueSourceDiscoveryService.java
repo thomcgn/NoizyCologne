@@ -63,6 +63,7 @@ public class VenueSourceDiscoveryService {
         Set<URI> eligibleDetails = new HashSet<>();
         Map<URI,Step> deferred=new LinkedHashMap<>();
         Map<URI,EventPageFetcher.Page> staticPages=new HashMap<>();
+        Map<URI,URI> redirected=new HashMap<>();
         int browserJobs=0;
         long deadline=System.nanoTime()+60_000_000_000L;
         while (!queue.isEmpty() || !deferred.isEmpty()) {
@@ -86,7 +87,11 @@ public class VenueSourceDiscoveryService {
                 if (!step.browserPass() && !fetcher.robotsAllowed(step.url(), robots)) throw new EventPageFetcher.FetchFailure("ROBOTS_BLOCKED","robots.txt untersagt den Abruf von " + step.url());
                 var page = step.browserPass() ? Objects.requireNonNull(staticPages.get(step.url())) : fetcher.fetch(step.url());
                 staticPages.putIfAbsent(step.url(),page);
-                if(step.browserPass()) found.removeIf(previous -> previous.url().equals(step.url()) && previous.fetchMethod().equals("HTTP"));
+                staticPages.putIfAbsent(page.url(),page);
+                URI effectiveUrl=page.url();
+                if(SafeUrls.sameWebsite(root,effectiveUrl) && !step.url().equals(effectiveUrl))
+                    redirected.put(step.url(),effectiveUrl);
+                if(step.browserPass()) found.removeIf(previous -> previous.url().equals(effectiveUrl) && previous.fetchMethod().equals("HTTP"));
                 List<EventExtractor.@NonNull Event> embeddedEvents=new ArrayList<>();
                 if (EventCalendarAppAdapter.supports(page.url()) && page.contentType().contains("json")) {
                     var parsed=EventCalendarAppAdapter.parse(page.body(),page.url(),scanDay);
@@ -105,7 +110,7 @@ public class VenueSourceDiscoveryService {
                 boolean deferBrowser=needsBrowser && !step.browserPass() && hasStaticProgrammeLink(page);
                 if(deferBrowser) {staticPages.put(step.url(),page);deferred.put(step.url(),new Step(step.url(),step.depth(),step.detail(),true));}
                 if (needsBrowser && !deferBrowser) {
-                    var rendered=browserJobs++<2 ? browser.render(step.url())
+                    var rendered=browserJobs++<2 ? browser.render(effectiveUrl)
                         : new BrowserPageRenderer.Result("BROWSER_LIMIT",List.of(),List.of("BROWSER_LIMIT"),false);
                     diagnostics.addAll(rendered.warnings());
                     if (!rendered.status().equals("BROWSER_DISABLED")) method="BROWSER";
@@ -113,15 +118,15 @@ public class VenueSourceDiscoveryService {
                         method="BROWSER";
                         StringBuilder combined=new StringBuilder(page.body()).append("\n");
                         for (var renderedPage:rendered.pages()) {
-                            if (renderedPage.url().equals(step.url())) combined.append(renderedPage.body()).append("\n");
+                            if (SafeUrls.sameWebsitePage(renderedPage.url(),effectiveUrl)) combined.append(renderedPage.body()).append("\n");
                             else {
                                 var embedded=extractor.extract(renderedPage,profile);
-                                if(renderedPage.url().getHost().equalsIgnoreCase(root.getHost())) embeddedEvents.addAll(embedded.events());
+                                if(SafeUrls.sameWebsite(renderedPage.url(),root)) embeddedEvents.addAll(embedded.events());
                                 found.add(new Found(renderedPage.url(),new EventExtractor.Extraction(embedded.events(),embedded.status(),false),"BROWSER",diagnostics));
                             }
                         }
                         if (!combined.isEmpty()) {
-                            page=new EventPageFetcher.Page(step.url(),Objects.requireNonNull(combined.toString()),"text/html");
+                            page=new EventPageFetcher.Page(effectiveUrl,Objects.requireNonNull(combined.toString()),"text/html");
                             var parsed=step.detail()?extractor.extractDetail(page,profile):extractor.extract(page,profile);
                             extraction=new EventExtractor.Extraction(parsed.events(),parsed.status(),false);
                         }
@@ -142,13 +147,13 @@ public class VenueSourceDiscoveryService {
                 Set<URI> eventLinks = new HashSet<>();
                 for (var event : java.util.stream.Stream.concat(extraction.events().stream(),embeddedEvents.stream()).sorted(Comparator.comparingInt(event -> knownNames.stream().anyMatch(name -> PartySeriesRecognition.containsName(event.title(),name)) ? 0 : DiscoveryGenreFilter.matches(event,genreTerms) ? 1 : 2)).toList()) {
                     try {
-                        URI detail = SafeUrls.parse(independent?CanonicalSourceUrl.of(step.url().resolve(event.url()).toString().split("#",2)[0]):step.url().resolve(event.url()).toString().split("#",2)[0]);
+                        URI detail = SafeUrls.parse(independent?CanonicalSourceUrl.of(effectiveUrl.resolve(event.url()).toString().split("#",2)[0]):effectiveUrl.resolve(event.url()).toString().split("#",2)[0]);
                         eventLinks.add(detail);
                         // The overview may omit all genres, or hide the party/aftershow description.
                         // Only scoped, same-host event links are eligible; no editorial filter runs here.
-                        if (detail.equals(step.url()) || !detail.getHost().equalsIgnoreCase(root.getHost())) continue;
+                        if (SafeUrls.sameWebsitePage(detail,effectiveUrl) || !SafeUrls.sameWebsite(detail,root)) continue;
                         eligibleDetails.add(detail);
-                        if (!seen.contains(detail) && queue.size() < 16 && queue.stream().noneMatch(s -> s.url().equals(detail)))
+                        if (!seen.contains(detail) && !staticPages.containsKey(detail) && queue.size() < 16 && queue.stream().noneMatch(s -> s.url().equals(detail)))
                             queue.addLast(new Step(detail, step.depth() + 1, true));
                     } catch (IllegalArgumentException ignored) { }
                 }
@@ -167,9 +172,9 @@ public class VenueSourceDiscoveryService {
                                 || next.getPath().toLowerCase(Locale.ROOT).endsWith(".ics")
                                 || link.attr("type").equalsIgnoreCase("text/calendar");
                         if (!overview || !pagination && PartyOnlyPolicy.concertLink(label,next)) continue;
-                        if (!eventLinks.contains(next) && !next.equals(step.url()) && next.getHost().equalsIgnoreCase(root.getHost())) {
+                        if (!eventLinks.contains(next) && !SafeUrls.sameWebsitePage(next,effectiveUrl) && SafeUrls.sameWebsite(next,root)) {
                             programmeLink = true;
-                            if (!seen.contains(next) && queue.size() < 16 && navigationLinks++ < 40
+                            if (!seen.contains(next) && !staticPages.containsKey(next) && queue.size() < 16 && navigationLinks++ < 40
                                     && queue.stream().noneMatch(s -> s.url().equals(next)))
                                 queue.add(new Step(next, step.depth() + 1, false));
                         }
@@ -182,7 +187,7 @@ public class VenueSourceDiscoveryService {
                     "HTTP",List.of(Objects.requireNonNull(Objects.toString(e.getMessage(),"HTTP-Abruf fehlgeschlagen: " + step.url())))));
             }
         }
-        return enrich(found, eligibleDetails).stream().map(source -> {
+        return enrich(found, eligibleDetails,redirected).stream().map(source -> {
             var parsed=Jsoup.parse(staticPages.containsKey(source.url())?Objects.requireNonNull(staticPages.get(source.url())).body():"");
             List<@NonNull String> details=new ArrayList<>();
             long dated=source.extraction().events().stream().filter(event -> EventVerification.assess(event,"").sufficient()).count();
@@ -205,7 +210,7 @@ public class VenueSourceDiscoveryService {
         for (var link:Jsoup.parse(page.body(),Objects.requireNonNull(page.url().toString())).select("a[href]").stream().limit(200).toList()) {
             try {
                 URI next=SafeUrls.parse(CanonicalSourceUrl.of(link.absUrl("href").split("#",2)[0]));
-                if (!next.getHost().equalsIgnoreCase(root.getHost()) || next.equals(page.url()) || PartyOnlyPolicy.concertLink(link.text(),next)) continue;
+                if (!SafeUrls.sameWebsite(next,root) || next.equals(page.url()) || PartyOnlyPolicy.concertLink(link.text(),next)) continue;
                 if (link.attr("title").matches("(?i)^event:.*") || next.getPath().matches("(?i).*/events/[^/]+/?")) result.add(next);
             } catch (IllegalArgumentException ignored) { /* No private, foreign or malformed event targets. */ }
         }
@@ -217,15 +222,16 @@ public class VenueSourceDiscoveryService {
             if (!label.matches("events|party|partys|parties|programm|kalender|veranstaltungen|calendar|upcoming events")) continue;
             try {
                 URI next=SafeUrls.parse(CanonicalSourceUrl.of(link.absUrl("href").split("#",2)[0]));
-                if (!next.equals(page.url()) && next.getHost().equalsIgnoreCase(page.url().getHost())) return true;
+                if (!SafeUrls.sameWebsitePage(next,page.url()) && SafeUrls.sameWebsite(next,page.url())) return true;
             } catch (IllegalArgumentException ignored) { /* Not a permitted navigation target. */ }
         }
         return false;
     }
     /** Preserve overview evidence, including date conflicts and cancellation, when adding detail data. */
-    private List<@NonNull Found> enrich(List<@NonNull Found> found, Set<URI> eligible) {
+    private List<@NonNull Found> enrich(List<@NonNull Found> found, Set<URI> eligible,Map<URI,URI> redirected) {
         Map<URI, Found> pages = new HashMap<>();
         found.forEach(f -> pages.put(f.url(), f));
+        redirected.forEach((requested,actual) -> {var target=pages.get(actual);if(target!=null) pages.putIfAbsent(requested,target);});
         Map<URI,List<EventExtractor.@NonNull Event>> mergedDetails = new HashMap<>();
         List<@NonNull Found> result = new ArrayList<>();
         for (Found page : found) {
@@ -252,11 +258,12 @@ public class VenueSourceDiscoveryService {
                     || starts.stream().map(EventNormalizer::time).filter(Objects::nonNull).distinct().count()>1) state += " SOURCE_CONFLICT";
                 if (!event.location().isBlank() && !d.location().isBlank()
                         && !EventNormalizer.text(event.location()).equals(EventNormalizer.text(d.location()))) state += " UNCONFIRMED Location-Widerspruch";
-                var merged = new EventExtractor.Event(event.identity().isBlank() ? url.toString() : event.identity(),
-                        event.title(), url.toString(), starts.stream().distinct().toList(),
+                var resolvedUrl=Objects.requireNonNull(detail).url();
+                var merged = new EventExtractor.Event(event.identity().isBlank() ? resolvedUrl.toString() : event.identity(),
+                        event.title(), resolvedUrl.toString(), starts.stream().distinct().toList(),
                         evidence.substring(0, Math.min(evidence.length(), 8000)), state,
                         d.location().isBlank() ? event.location() : d.location(),event.place().merge(d.place()),java.util.stream.Stream.concat(event.sourceCategories().stream(),d.sourceCategories().stream()).distinct().toList());
-                events.add(merged); mergedDetails.computeIfAbsent(url,key -> new ArrayList<>()).add(merged);
+                events.add(merged); mergedDetails.computeIfAbsent(resolvedUrl,key -> new ArrayList<>()).add(merged);
             }
             result.add(page.withExtraction(new EventExtractor.Extraction(events, page.extraction().status(),page.extraction().complete())));
         }

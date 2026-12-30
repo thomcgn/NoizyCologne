@@ -67,6 +67,32 @@ class SourceNavigationTests {
         String html=widget("HtmlComponent","widget")+"<article><h2>Indie Party</h2><time datetime='2027-01-09'>Samstag</time></article>";
         assertThat(extractor.extract(new EventPageFetcher.Page(root,html,"text/html"),EventExtractor.Profile.defaults()).status()).isEqualTo("EVENTS_FOUND");
     }
+    @Test void wwwRedirectUsesEffectiveProgrammeAndFollowsItsDetailRedirect() throws Exception {
+        var service=service();
+        var effective=URI.create("https://www.new.example/events");
+        var detail=effective.resolve("/events/artist");
+        var destination=effective.resolve("/performers/artist");
+        when(fetcher.fetch(root)).thenReturn(new EventPageFetcher.Page(effective,
+            "<article><h2>Artist</h2><time datetime='2027-01-09T19:00'></time><a href='/events/artist'>Details</a></article>"
+                +"<a href='https://other.example/events'>EVENTS</a><a href='https://shop.new.example/events'>EVENTS</a>","text/html"));
+        when(fetcher.fetch(detail)).thenReturn(new EventPageFetcher.Page(destination,
+            "<article><h2>Artist</h2><time datetime='2027-01-09T19:00'></time><span class='category'>Konzert</span></article>","text/html"));
+        var found=service.discover(root.toString(),EventExtractor.Profile.defaults());
+        assertThat(found).extracting(VenueSourceDiscoveryService.Found::url).containsExactly(effective,destination);
+        verify(fetcher).robotsAllowed(eq(detail),any());
+        verify(fetcher,never()).fetch(URI.create("https://other.example/events"));
+        verify(fetcher,never()).fetch(URI.create("https://shop.new.example/events"));
+        assertThat(requireNonNull(found.getFirst()).extraction().events()).allSatisfy(event -> {
+            assertThat(PartyOnlyPolicy.concert(event)).isTrue();
+            assertThat(event.url()).isEqualTo(destination.toString());
+        });
+    }
+    @Test void sameWebsiteAllowsOnlyTheConventionalWwwAlias() {
+        assertThat(SafeUrls.sameWebsite(root,URI.create("https://WWW.new.example/events"))).isTrue();
+        assertThat(SafeUrls.sameWebsite(root,URI.create("https://shop.new.example/events"))).isFalse();
+        assertThat(SafeUrls.sameWebsite(root,URI.create("https://www.new.example.other.example/events"))).isFalse();
+        assertThat(SafeUrls.sameWebsite(root,URI.create("https://www.www.new.example/events"))).isFalse();
+    }
     @Test void foreignPartyLinksAndDepthBeyondLimitAreNotFollowed() throws Exception {
         var service=service();
         page(root,"<a href='/level1'>PARTY</a><a href='https://other.example/about'>PARTY</a>");

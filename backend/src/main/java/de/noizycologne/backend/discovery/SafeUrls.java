@@ -46,6 +46,18 @@ public final class SafeUrls {
             return u;
         } catch (RuntimeException e) { throw new IllegalArgumentException("Nur öffentliche HTTPS-URLs ohne Zugangsdaten, Fragment oder Sonderport sind erlaubt"); }
     }
+    /** Exact host or the conventional single www alias. Never trust arbitrary subdomains or suffixes. */
+    public static boolean sameWebsite(URI left, URI right) {
+        String first=Objects.toString(left.getHost(),"").toLowerCase(Locale.ROOT);
+        String second=Objects.toString(right.getHost(),"").toLowerCase(Locale.ROOT);
+        if(first.isBlank() || second.isBlank()) return false;
+        return first.replaceFirst("^www\\.","").equals(second.replaceFirst("^www\\.",""));
+    }
+    static boolean sameWebsitePage(URI left,URI right) {
+        return sameWebsite(left,right)
+            && (left.getRawPath().isEmpty()?"/":left.getRawPath()).equals(right.getRawPath().isEmpty()?"/":right.getRawPath())
+            && Objects.equals(left.getRawQuery(),right.getRawQuery());
+    }
     public static InetAddress[] resolve(String host) throws UnknownHostException {
         InetAddress[] addresses = InetAddress.getAllByName(host);
         for (InetAddress address : addresses) if (!isPublic(address)) throw new UnknownHostException("Nicht öffentliche Zieladresse gesperrt");

@@ -114,7 +114,7 @@ public class DiscoveryOnboardingService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Eventübersicht wurde geändert; bitte erneut prüfen");
         for (var found:preview.report().sources()) {
             if (found.extraction().events().isEmpty() && !found.extraction().status().equals("NO_EVENTS")) continue;
-            boolean official=found.url().getHost().equalsIgnoreCase(SafeUrls.parse(venue.getWebsiteUrl()).getHost());
+            boolean official=SafeUrls.sameWebsite(found.url(),SafeUrls.parse(venue.getWebsiteUrl()));
             String id=store.source(venueId,found.url().toString(),official ? "OFFICIAL" : "EXTERNAL",official);
             store.fetched(id,found);
         }

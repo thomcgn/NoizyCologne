@@ -157,17 +157,18 @@ public class EventCandidateProcessor {
      * automatic observation when that occurrence receives explicit concert evidence.
      * The venue assignment may be wrong (e.g. a shared programme of several halls);
      * compare the reported venue instead. Never infer a concert from a similar title.
+     * Same enabled source only: import approval does not govern exclusion of its own old data.
      */
     private void reconcileConcertListingShadows(Venue venue,String sourceId,EventExtractor.Event event,
-            LocalDate date,String fingerprint,boolean approved,String operation) {
-        if (!approved || date==null || event.identity().isBlank() || event.location().isBlank()) return;
+            LocalDate date,String fingerprint,String operation) {
+        if (date==null || event.identity().isBlank() || event.location().isBlank()) return;
         var type=PartyOnlyPolicy.classify(event,false);
         if (type.type()!=EventTypeClassifier.Type.CONCERT || event.sourceCategories().isEmpty()) return;
         var times=event.starts().stream().map(EventNormalizer::time).distinct().toList();
         if (times.size()!=1 || times.getFirst()==null) return;
         var time=times.getFirst();
         if (!Boolean.TRUE.equals(store.jdbc().queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM discovery_sources WHERE id=? AND source_type='OFFICIAL' AND enabled)",Boolean.class,sourceId))) return;
+                "SELECT EXISTS(SELECT 1 FROM discovery_sources WHERE id=? AND venue_id=? AND enabled AND deleted_at IS NULL)",Boolean.class,sourceId,venue.getId()))) return;
         var shadows=store.jdbc().queryForList("""
             SELECT * FROM discovery_candidates WHERE venue_id=? AND source_id=? AND event_date=? AND start_time=?
              AND decision_origin='AUTOMATIC' AND status IN ('NEEDS_INQUIRY','NEEDS_REVIEW')
@@ -176,12 +177,15 @@ public class EventCandidateProcessor {
             """,venue.getId(),sourceId,date,time);
         for (var shadow:shadows) {
             var old=evaluator.event(shadow);
+            var priorType=PartyOnlyPolicy.classify(old,false);
+            boolean weakType=priorType.type()==EventTypeClassifier.Type.UNKNOWN
+                || priorType.type()==EventTypeClassifier.Type.PARTY && priorType.basis()==EventTypeClassifier.Basis.DESCRIPTION;
             if (!old.identity().isBlank() || !EventNormalizer.text(old.title()).equals(EventNormalizer.text(event.title()))
                     || !EventNormalizer.text(old.location()).replace(" ","").equals(EventNormalizer.text(event.location()).replace(" ",""))
                     || old.place().merge(event.place()).conflicting()
                     || !Objects.equals(EventChangeMonitor.date(old),date)
                     || !old.starts().stream().map(EventNormalizer::time).distinct().toList().equals(times)
-                    || PartyOnlyPolicy.classify(old,false).type()!=EventTypeClassifier.Type.UNKNOWN) continue;
+                    || !weakType) continue;
             String id=(String)shadow.get("id");
             String reason="Konzert statt Clubparty: "+type.reason();
             store.jdbc().update("""
@@ -195,18 +199,32 @@ public class EventCandidateProcessor {
             if(operation!=null) monitor.rememberOrigin(id,sourceId,event,operation);
         }
     }
+    private static String candidateFingerprint(EventExtractor.Event event) {
+        return EventNormalizer.hash(event.title()+event.starts()+event.state()+event.evidence()+(event.sourceCategories().isEmpty()?"":"|"+event.sourceCategories().stream().sorted().distinct().toList()));
+    }
     public void process(Venue venue,String sourceId,EventExtractor.Event sourceEvent,List<@NonNull PartySeries> known,
             Map<String,List<String>> aliases,List<String> genres,boolean approved,String operation) {
+        process(venue,sourceId,sourceEvent,known,aliases,genres,approved,operation,List.of());
+    }
+    public void process(Venue venue,String sourceId,EventExtractor.Event sourceEvent,List<@NonNull PartySeries> known,
+            Map<String,List<String>> aliases,List<String> genres,boolean approved,String operation,List<DiscoveryBatchMerger.@NonNull Input> origins) {
         var event=EventPrivacy.safe(sourceEvent);
         store.jdbc().execute("SELECT pg_advisory_xact_lock(73624602)");
         String url;
         try { url=SafeUrls.parse(event.url()).toString(); }
         catch (IllegalArgumentException e) { url=store.jdbc().queryForObject("SELECT url FROM discovery_sources WHERE id=?",String.class,sourceId); }
         String identity=EventNormalizer.hash(event.identity().isBlank() ? EventNormalizer.text(event.title())+"|"+event.starts() : event.identity());
-        String fingerprint=EventNormalizer.hash(event.title()+event.starts()+event.state()+event.evidence()+(event.sourceCategories().isEmpty()?"":"|"+event.sourceCategories().stream().sorted().distinct().toList()));
+        String fingerprint=candidateFingerprint(event);
         var dates=event.starts().stream().map(EventNormalizer::date).distinct().toList();
         LocalDate date=dates.size()==1 ? dates.getFirst() : null;
-        reconcileConcertListingShadows(venue,sourceId,event,date,fingerprint,approved,operation);
+        if(origins.isEmpty()) reconcileConcertListingShadows(venue,sourceId,event,date,fingerprint,operation);
+        else if(PartyOnlyPolicy.concert(event)) for(var origin:origins) {
+            // Approved detail pages may become the canonical candidate after a redirect.
+            // Reconcile each independently corroborated listing in its own source only.
+            var observation=EventPrivacy.safe(origin.event());
+            reconcileConcertListingShadows(venue,origin.sourceId(),observation,EventChangeMonitor.date(observation),
+                candidateFingerprint(observation),operation);
+        }
         List<Map<String,Object>> previous=store.jdbc().queryForList("""
             SELECT c.* FROM discovery_candidates c WHERE c.venue_id=? AND
             (c.identity_key=? OR c.id IN (SELECT candidate_id FROM discovery_candidate_identities WHERE venue_id=? AND identity_key=?))

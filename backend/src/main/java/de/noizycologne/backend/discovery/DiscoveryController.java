@@ -155,7 +155,7 @@ public class DiscoveryController {
         SafeUrls.parse(r.url());
         if (!Boolean.TRUE.equals(store.jdbc().queryForObject("SELECT EXISTS(SELECT 1 FROM venues WHERE id=?)",Boolean.class,r.venueId()))) throw new IllegalArgumentException("Location fehlt");
         String website=store.jdbc().queryForObject("SELECT website_url FROM venues WHERE id=?",String.class,r.venueId());
-        boolean official=website!=null && !website.isBlank() && SafeUrls.parse(website).getHost().equalsIgnoreCase(SafeUrls.parse(r.url()).getHost());
+        boolean official=website!=null && !website.isBlank() && SafeUrls.sameWebsite(SafeUrls.parse(website),SafeUrls.parse(r.url()));
         for (String selector : List.of(Objects.toString(r.itemSelector(),""),Objects.toString(r.titleSelector(),""),Objects.toString(r.dateSelector(),"")))
             if (!selector.isBlank()) org.jsoup.Jsoup.parse("").select(selector);
         store.jdbc().execute("SELECT pg_advisory_xact_lock(73624602)");
