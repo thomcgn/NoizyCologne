@@ -76,8 +76,28 @@ public class DiscoveryStore {
     }
     public String source(String venue, String url, String type, boolean approved) {
         String id = UUID.randomUUID().toString();
-        db.update("INSERT INTO discovery_sources(id,venue_id,url,source_type,approved,source_kind) VALUES (?,?,?,?,?,?) ON CONFLICT(venue_id,url) DO UPDATE SET source_type=excluded.source_type, approved=CASE WHEN discovery_sources.source_type='OFFICIAL' AND excluded.source_type='EXTERNAL' THEN false ELSE discovery_sources.approved END", id, venue, url, type, approved,type.equals("OFFICIAL") ? "WEBSITE" : "CUSTOM");
-        return db.queryForObject("SELECT id FROM discovery_sources WHERE venue_id=? AND url=?", String.class, venue, url);
+        // Keep existing ids, approvals and observations. A www-only spelling of the
+        // same official page is not another source. If both historical spellings
+        // already exist, update the exact row rather than merging their data.
+        String address=url;
+        if(type.equals("OFFICIAL") && !Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM discovery_sources WHERE venue_id=? AND url=?)",Boolean.class,venue,url))) {
+            var requested=SafeUrls.parse(url);
+            for(String saved:db.queryForList("SELECT url FROM discovery_sources WHERE venue_id=? AND deleted_at IS NULL ORDER BY url",String.class,venue)) {
+                if(saved==null) continue;
+                try {
+                    if(SafeUrls.sameWebsitePage(requested,SafeUrls.parse(saved))) {address=saved;break;}
+                } catch(IllegalArgumentException ignored) { /* Legacy invalid URLs cannot identify a source. */ }
+            }
+        }
+        db.update("""
+            INSERT INTO discovery_sources(id,venue_id,url,source_type,approved,source_kind) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(venue_id,url) DO UPDATE SET source_type=excluded.source_type,
+             source_kind=CASE WHEN excluded.source_type='OFFICIAL' AND discovery_sources.source_type='EXTERNAL'
+                AND NOT discovery_sources.is_seed AND discovery_sources.source_kind='CUSTOM' THEN 'WEBSITE' ELSE discovery_sources.source_kind END,
+             approved=CASE WHEN discovery_sources.source_type='OFFICIAL' AND excluded.source_type='EXTERNAL' THEN false ELSE discovery_sources.approved END
+            """,id,venue,address,type,approved,type.equals("OFFICIAL") ? "WEBSITE" : "CUSTOM");
+        return db.queryForObject("SELECT id FROM discovery_sources WHERE venue_id=? AND url=?", String.class, venue, address);
     }
     public List<Map<String,Object>> origins(String candidate) {
         return db.queryForList("""

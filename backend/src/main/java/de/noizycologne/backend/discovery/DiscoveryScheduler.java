@@ -200,6 +200,7 @@ public class DiscoveryScheduler {
             if (fetchedRoots.contains(root.getKey()) && root.getValue().itemSelector().isBlank()) continue;
             if (Boolean.TRUE.equals(store.jdbc().queryForObject("SELECT EXISTS(SELECT 1 FROM discovery_sources WHERE venue_id=? AND url=? AND NOT enabled)",Boolean.class,venue.getId(),root.getKey()))) continue;
             String rootId=store.source(venue.getId(),root.getKey(),official(venue,root.getKey()) ? "OFFICIAL" : "EXTERNAL",official(venue,root.getKey()));
+            if (!Boolean.TRUE.equals(store.jdbc().queryForObject("SELECT enabled FROM discovery_sources WHERE id=?",Boolean.class,rootId))) continue;
             try {
                 for (var found : discovery.discover(root.getKey(),root.getValue(),scanDay)) {
                     String sourceId=store.source(venue.getId(),found.url().toString(),official(venue,found.url().toString()) ? "OFFICIAL" : "EXTERNAL",official(venue,found.url().toString()));
@@ -235,7 +236,7 @@ public class DiscoveryScheduler {
             .filter(item -> !DiscoveryDatePolicy.past(item.event(),scanDay)).toList();
         for (var merged:combined) {
             var primary=merged.primary();var event=merged.event();
-            processor.process(venue,primary.sourceId(),event,knownParties,aliases,knownGenres,primary.approved(),operation);
+            processor.process(venue,primary.sourceId(),event,knownParties,aliases,knownGenres,primary.approved(),operation,merged.origins());
             var ids=store.jdbc().queryForList("SELECT candidate_id FROM discovery_candidate_identities WHERE venue_id=? AND identity_key=?",String.class,venue.getId(),EventChangeMonitor.identity(EventPrivacy.safe(event)));
             if (!ids.isEmpty()) for (var origin:merged.origins()) monitor.rememberOrigin(Objects.requireNonNull(ids.getFirst()),origin.sourceId(),origin.event(),operation);
         }
@@ -258,6 +259,6 @@ public class DiscoveryScheduler {
         return List.of("EVENTS_FOUND","NO_EVENTS","EXCLUDED_CONCERTS").contains(status);
     }
     private boolean official(Venue venue,String url) {
-        return !venue.getWebsiteUrl().isBlank() && SafeUrls.parse(venue.getWebsiteUrl()).getHost().equalsIgnoreCase(SafeUrls.parse(url).getHost());
+        return !venue.getWebsiteUrl().isBlank() && SafeUrls.sameWebsite(SafeUrls.parse(venue.getWebsiteUrl()),SafeUrls.parse(url));
     }
 }

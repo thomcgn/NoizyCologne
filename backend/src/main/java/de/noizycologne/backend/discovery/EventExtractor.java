@@ -103,7 +103,7 @@ public class EventExtractor {
                 var canonical=doc.selectFirst("link[rel=canonical][href]");
                 if(canonical!=null) try {
                     var resolved=SafeUrls.parse(canonical.absUrl("href"));
-                    if(resolved.getHost().equalsIgnoreCase(page.url().getHost())) detailUrl=resolved.toString();
+                    if(SafeUrls.sameWebsite(resolved,page.url())) detailUrl=resolved.toString();
                 } catch(IllegalArgumentException ignored) { /* Untrusted canonical links cannot change event identity. */ }
                 htmlEvents.add(new HtmlEvent(detailScope,new Event(detailUrl, clip(heading.text(), 500), detailUrl,
                         GermanProgramText.eventStarts(List.of(date.hasAttr("datetime") ? date.attr("datetime") : date.attr("content")),detailScope.text()),
@@ -183,7 +183,7 @@ public class EventExtractor {
         for(var link:links) if(!ordered.contains(link)) ordered.add(link);
         for(var link:ordered) try {
             var target=SafeUrls.parse(link.absUrl("href"));
-            if(target.getHost().equalsIgnoreCase(java.net.URI.create(page).getHost())
+            if(SafeUrls.sameWebsite(target,java.net.URI.create(page))
                 && !target.getPath().matches("(?i).*\\.(?:jpg|jpeg|png|webp|pdf)$")
                 && !link.hasAttr("download")) return target.toString();
         }catch(IllegalArgumentException ignored) { /* Keep the card identity within this website. */ }
@@ -377,7 +377,7 @@ public class EventExtractor {
             var origin = java.net.URI.create(page);
             var resolved = origin.resolve(value);
             String host = resolved.getHost();
-            return host != null && host.equalsIgnoreCase(origin.getHost()) ? resolved.toString() : page;
+            return host != null && SafeUrls.sameWebsite(resolved,origin) ? resolved.toString() : page;
         } catch (RuntimeException e) { return page; }
     }
 
