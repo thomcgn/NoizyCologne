@@ -25,7 +25,7 @@ public final class EventTypeClassifier {
     private EventTypeClassifier() { }
 
     /** Exact category labels only; MusicEvent and generic live/show labels are ambiguous. */
-    public static Type category(String label) {
+    public static @NonNull Type category(String label) {
         return switch (EventNormalizer.text(label)) {
             case "party", "partys", "parties", "clubnacht", "club night", "clubnight",
                  "clubbing", "dj night", "dance party", "disco", "aftershowparty",
@@ -62,7 +62,7 @@ public final class EventTypeClassifier {
         boolean other=contains(OTHER,primaryName);
         var explicit=EnumSet.noneOf(Type.class);
         for (String value:categories) {
-            Type type=category(value);
+            @NonNull Type type=category(value);
             if(type!=Type.UNKNOWN) explicit.add(type);
         }
         if(explicit.size()>1) return result(Type.CONFLICTING,Basis.CONFLICT,"Widersprüchliche Veranstaltungskategorien");

@@ -183,10 +183,15 @@ public class EventExtractor {
         return page;
     }
     private static List<@NonNull String> recognizedCategories(List<@NonNull String> labels) {
-        return labels.stream().flatMap(label -> Arrays.stream(label.split("[,;|]")))
-            .map(EventNormalizer::text)
-            .filter(value -> EventTypeClassifier.category(value)!=EventTypeClassifier.Type.UNKNOWN)
-            .distinct().map(Objects::requireNonNull).toList();
+        List<@NonNull String> categories = new ArrayList<>();
+        for (String label : labels) {
+            for (String part : label.split("[,;|]")) {
+                @NonNull String value = Objects.requireNonNull(EventNormalizer.text(part));
+                if (EventTypeClassifier.category(value)!=EventTypeClassifier.Type.UNKNOWN && !categories.contains(value))
+                    categories.add(value);
+            }
+        }
+        return categories;
     }
     private static List<@NonNull String> htmlCategories(Element card) {
         List<@NonNull String> labels=new ArrayList<>();
