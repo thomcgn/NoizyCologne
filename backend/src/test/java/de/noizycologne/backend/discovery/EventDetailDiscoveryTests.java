@@ -44,7 +44,7 @@ class EventDetailDiscoveryTests {
         page(unrelated,"<h1>Neue Party</h1><p>Klassisches Konzert</p>");
         var result = service.discover(root.toString(), EventExtractor.Profile.defaults());
         verify(fetcher).fetch(unrelated);
-        assertThat(PartyOnlyPolicy.concert(requireNonNull(requireNonNull(result.getFirst()).extraction().events().getFirst()))).isTrue();
+        assertThat(PartyOnlyPolicy.blocked(requireNonNull(requireNonNull(result.getFirst()).extraction().events().getFirst()))).isTrue();
         assertThat(result).hasSize(2);
     }
     @Test void missingGenreMatchDoesNotPreventScopedDetailCheck() throws Exception {

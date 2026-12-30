@@ -21,11 +21,17 @@ public class EventExtractor {
         public static Profile defaults() { return new Profile("", "", ""); }
     }
     public record Event(String identity, String title, String url, List<@NonNull String> starts,
-                        String evidence, String state, String location, EventPlace place) {
+                        String evidence, String state, String location, EventPlace place, List<@NonNull String> sourceCategories) {
+        public Event(String identity,String title,String url,List<@NonNull String> starts,String evidence,String state,String location,EventPlace place) {
+            this(identity,title,url,starts,evidence,state,location,place,List.of());
+        }
         public Event(String identity,String title,String url,List<@NonNull String> starts,String evidence,String state,String location) {
             this(identity,title,url,starts,evidence,state,location,EventPlace.empty());
         }
-        public Event {place=place==null?EventPlace.empty():place;}
+        public Event {
+            place=place==null?EventPlace.empty():place;
+            sourceCategories=sourceCategories==null?List.of():List.copyOf(sourceCategories);
+        }
     }
     public record Extraction(List<@org.jspecify.annotations.NonNull Event> events, String status, boolean complete) {
         public Extraction(List<@org.jspecify.annotations.NonNull Event> events,String status) { this(events,status,false); }
@@ -80,7 +86,7 @@ public class EventExtractor {
                 String dateLabel=label==null ? "" : label.text();
                 if(dates.isEmpty() && !dateLabel.isBlank()) dates=GermanProgramText.starts(dateLabel);
                 htmlEvents.add(new HtmlEvent(item,new Event(!item.attr("data-event-id").isBlank() ? item.attr("data-event-id") : url.equals(page.url().toString()) ? "" : url, clip(title.text(), 500), url,
-                        GermanProgramText.eventStarts(dates,item.text()), htmlEvidence(item), state, locationName(item),htmlPlace(item)),dateLabel));
+                        GermanProgramText.eventStarts(dates,item.text()), htmlEvidence(item), state, locationName(item),htmlPlace(item),htmlCategories(item)),dateLabel));
             }
             // Generic detail pages with a semantic start date.
             var heading = doc.selectFirst("h1");
@@ -94,7 +100,7 @@ public class EventExtractor {
                 } catch(IllegalArgumentException ignored) { /* Untrusted canonical links cannot change event identity. */ }
                 htmlEvents.add(new HtmlEvent(doc.body(),new Event(detailUrl, clip(heading.text(), 500), detailUrl,
                         GermanProgramText.eventStarts(List.of(date.hasAttr("datetime") ? date.attr("datetime") : date.attr("content")),doc.body().text()),
-                        htmlEvidence(doc.body()), riskyState(doc.body().text()), "",htmlPlace(doc)),date.text()));
+                        htmlEvidence(doc.body()), riskyState(doc.body().text()), "",htmlPlace(doc),htmlCategories(doc.body())),date.text()));
             }
         }
         if (events.isEmpty() && htmlEvents.isEmpty() && profile.itemSelector().isBlank()) genericCards(doc,page.url().toString(),htmlEvents);
@@ -110,7 +116,7 @@ public class EventExtractor {
         for(var item:htmlEvents) {
             var event=item.event();var day=Objects.requireNonNull(resolvedByItem.get(item));
             events.add(new Event(event.identity(),event.title(),event.url(),day.starts(),event.evidence(),
-                event.state()+(day.conflict() ? " SOURCE_CONFLICT: Jahreskontext oder Wochentag widersprüchlich" : ""),event.location(),event.place()));
+                event.state()+(day.conflict() ? " SOURCE_CONFLICT: Jahreskontext oder Wochentag widersprüchlich" : ""),event.location(),event.place(),event.sourceCategories()));
         }
         if (profile.itemSelector().isBlank()) {
             for (var event : GermanProgramText.events(doc, page.url().toString())) {
@@ -122,8 +128,9 @@ public class EventExtractor {
         events = new ArrayList<>(events);
         boolean concerts = events.stream().anyMatch(PartyOnlyPolicy::concert);
         boolean concertContext=concertPage && events.stream().noneMatch(event -> EventNormalizer.text(event.title()).matches(".*\\b(aftershow ?party|after ?party)\\b.*") && !PartyOnlyPolicy.concert(event));
-        if (concertContext) events.replaceAll(event -> new Event(event.identity(),event.title(),event.url(),event.starts(),event.evidence()+"\nKonzert",event.state(),event.location(),event.place()));
-        String status = !events.isEmpty() ? (concertContext || events.stream().allMatch(PartyOnlyPolicy::concert) ? "EXCLUDED_CONCERTS" : "EVENTS_FOUND") : concerts ? "EXCLUDED_CONCERTS" : malformed ? "UNINTERPRETABLE"
+        if (concertContext) events.replaceAll(event -> event.sourceCategories().isEmpty()
+            ? new Event(event.identity(),event.title(),event.url(),event.starts(),event.evidence(),event.state(),event.location(),event.place(),List.of("konzert")) : event);
+        String status = !events.isEmpty() ? (events.stream().allMatch(PartyOnlyPolicy::concert) ? "EXCLUDED_CONCERTS" : "EVENTS_FOUND") : concerts ? "EXCLUDED_CONCERTS" : malformed ? "UNINTERPRETABLE"
                 : requiresRendering(doc) ? "JAVASCRIPT_REQUIRED"
                 : doc.body().text().matches("(?is).*(keine (veranstaltungen|events|termine)|no (upcoming )?events).*") ? "NO_EVENTS" : "UNINTERPRETABLE";
         return new Extraction(events, status);
@@ -138,7 +145,7 @@ public class EventExtractor {
         var scope=doc.selectFirst("main");if(scope==null)scope=doc.body();
         return new Extraction(List.of(new Event(page.url().toString(),clip(heading.text(),500),page.url().toString(),
             GermanProgramText.starts(scope.text()).stream().filter(start -> EventNormalizer.date(start)!=null).toList(),
-            htmlEvidence(scope),riskyState(scope.text()),locationName(scope),htmlPlace(scope))),"EVENTS_FOUND",false);
+            htmlEvidence(scope),riskyState(scope.text()),locationName(scope),htmlPlace(scope),htmlCategories(scope))),"EVENTS_FOUND",false);
     }
     boolean needsRendering(EventPageFetcher.Page page,Extraction extraction) {
         var doc=Jsoup.parse(page.body());
@@ -175,6 +182,25 @@ public class EventExtractor {
         }catch(IllegalArgumentException ignored) { /* Keep the card identity within this website. */ }
         return page;
     }
+    private static List<@NonNull String> recognizedCategories(List<@NonNull String> labels) {
+        return labels.stream().flatMap(label -> Arrays.stream(label.split("[,;|]")))
+            .map(EventNormalizer::text)
+            .filter(value -> EventTypeClassifier.category(value)!=EventTypeClassifier.Type.UNKNOWN)
+            .distinct().map(Objects::requireNonNull).toList();
+    }
+    private static List<@NonNull String> htmlCategories(Element card) {
+        List<@NonNull String> labels=new ArrayList<>();
+        for (var element:card.select("[itemprop=eventType], [itemprop=category], [data-category], span, div, p, dd")) {
+            if(element.closest("nav,header,footer,aside,button,[role=dialog],h1,h2,h3,h4")!=null) continue;
+            if(element.hasAttr("data-category")) labels.add(Objects.requireNonNull(element.attr("data-category")));
+            if(element.childrenSize()==0) labels.add(Objects.requireNonNull(element.text()));
+        }
+        return recognizedCategories(labels);
+    }
+    private static List<@NonNull String> jsonCategories(JsonNode node) {
+        return recognizedCategories(textList(node,"@type","category","categories","eventType"));
+    }
+
     private static String htmlEvidence(Element card) {
         StringBuilder text=new StringBuilder(card.text());
         for(var paragraph:card.select("p,dd,[itemprop=genre]")) {
@@ -217,7 +243,7 @@ public class EventExtractor {
                 if (starts.isEmpty() && detailUrl(container,page).equals(page) || heading.text().isBlank()) continue;
                 String url=detailUrl(container,page);
                 events.add(new HtmlEvent(container,new Event(url.equals(page) ? "" : url,clip(heading.text(),500),url,
-                    GermanProgramText.eventStarts(starts.stream().distinct().toList(),container.text()),htmlEvidence(container),riskyState(container.text()),locationName(container),htmlPlace(container)),label));
+                    GermanProgramText.eventStarts(starts.stream().distinct().toList(),container.text()),htmlEvidence(container),riskyState(container.text()),locationName(container),htmlPlace(container),htmlCategories(container)),label));
                 break;
             }
         }
@@ -262,7 +288,7 @@ public class EventExtractor {
                 String state = node.path("eventStatus").asString("") + " " + riskyState(title + ". " + node.path("description").asString(""));
                 if (node.has("previousStartDate")) state += " RESCHEDULED " + node.path("previousStartDate").asString();
                 events.add(new Event(node.path("@id").asString(url.equals(page) ? "" : url), clip(title, 500), url, GermanProgramText.eventStarts(starts,node.path("description").asString("")),
-                        clip(node.toString(), 8000), state, node.path("location").path("name").asString(""),jsonPlace(node.path("location"),page)));
+                        clip(node.toString(), 8000), state, node.path("location").path("name").asString(""),jsonPlace(node.path("location"),page),jsonCategories(node)));
             }
         } else if (looksLikeEvent(node, context)) {
             addEmbeddedEvent(node, events, page);
@@ -353,7 +379,7 @@ public class EventExtractor {
         if (node.has("previousStartDate")) state += " RESCHEDULED " + firstText(node, "previousStartDate");
         events.add(new Event(identity.isBlank() ? (url.equals(page) ? "" : url) : clip(identity, 500), clip(title, 500), url,
             GermanProgramText.eventStarts(starts.stream().distinct().toList(), description), clip(evidence.toString(), 8000),
-            state, location, jsonPlace(locationNode, page)));
+            state, location, jsonPlace(locationNode, page),jsonCategories(node)));
     }
     public @NonNull Event recoverPlace(Event event) {
         Objects.requireNonNull(event,"Eventdaten fehlen");
@@ -361,7 +387,7 @@ public class EventExtractor {
         try {
             var node=json.readTree(event.evidence());
             if(node.isObject() && node.path("@type").toString().contains("Event") && node.path("name").asString("").equals(event.title()))
-                return new Event(event.identity(),event.title(),event.url(),event.starts(),event.evidence(),event.state(),event.location(),jsonPlace(node.path("location"),event.url()));
+                return new Event(event.identity(),event.title(),event.url(),event.starts(),event.evidence(),event.state(),event.location(),jsonPlace(node.path("location"),event.url()),event.sourceCategories());
         }catch(RuntimeException ignored){/* Legacy free text never proves a city. */}
         return event;
     }
@@ -416,7 +442,7 @@ public class EventExtractor {
                     String state = first(fields, "STATUS") + " " + riskyState(title + ". " + first(fields, "DESCRIPTION"));
                     if (fields.containsKey("UNSUPPORTED_TZ")) state += " SPECULATIVE_TIMEZONE UNCONFIRMED";
                     events.add(new Event(first(fields, "UID"), clip(title, 500), fields.containsKey("URL") ? first(fields, "URL") : page.url().toString(),
-                            starts, clip(fields.toString(), 8000), state, first(fields, "LOCATION"),icsPlace(first(fields,"LOCATION"),first(fields,"GEO"))));
+                            starts, clip(fields.toString(), 8000), state, first(fields, "LOCATION"),icsPlace(first(fields,"LOCATION"),first(fields,"GEO")),recognizedCategories(fields.getOrDefault("CATEGORIES",List.of()))));
                 }
                 fields = null;
             } else if (fields != null && line.contains(":")) {
