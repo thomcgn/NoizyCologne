@@ -159,7 +159,7 @@ public class EventCandidateProcessor {
         try { url=SafeUrls.parse(event.url()).toString(); }
         catch (IllegalArgumentException e) { url=store.jdbc().queryForObject("SELECT url FROM discovery_sources WHERE id=?",String.class,sourceId); }
         String identity=EventNormalizer.hash(event.identity().isBlank() ? EventNormalizer.text(event.title())+"|"+event.starts() : event.identity());
-        String fingerprint=EventNormalizer.hash(event.title()+event.starts()+event.state()+event.evidence());
+        String fingerprint=EventNormalizer.hash(event.title()+event.starts()+event.state()+event.evidence()+(event.sourceCategories().isEmpty()?"":"|"+event.sourceCategories().stream().sorted().distinct().toList()));
         List<Map<String,Object>> previous=store.jdbc().queryForList("""
             SELECT c.* FROM discovery_candidates c WHERE c.venue_id=? AND
             (c.identity_key=? OR c.id IN (SELECT candidate_id FROM discovery_candidate_identities WHERE venue_id=? AND identity_key=?))

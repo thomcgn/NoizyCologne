@@ -54,7 +54,9 @@ final class DiscoveryBatchMerger {
             if (conflict) states.append(" SOURCE_CONFLICT");
             String location=event.location().isBlank() ? ordered.stream().map(i -> i.event().location()).filter(l -> !l.isBlank()).findFirst().orElse("") : event.location();
             String text=ordered.size()==1 ? event.evidence() : evidence.substring(0,Math.min(8000,evidence.length()));
-            result.add(new Merged(primary,new EventExtractor.Event(event.identity(),event.title(),event.url(),starts,text,Objects.requireNonNull(states.toString()),location,ordered.stream().map(i -> i.event().place()).reduce(EventPlace.empty(),(left,right)->Objects.requireNonNull(left).merge(right)),ordered.stream().flatMap(i -> i.event().sourceCategories().stream()).distinct().toList()),List.copyOf(ordered)));
+            var scoped=venue.isBlank() && event.identity().isBlank() ? Objects.requireNonNull(ordered.stream().map(Input::event)
+                .filter(item -> !item.identity().isBlank()).findFirst().orElse(event)) : event;
+            result.add(new Merged(primary,new EventExtractor.Event(scoped.identity(),event.title(),scoped.url(),starts,text,Objects.requireNonNull(states.toString()),location,ordered.stream().map(i -> i.event().place()).reduce(EventPlace.empty(),(left,right)->Objects.requireNonNull(left).merge(right)),ordered.stream().flatMap(i -> i.event().sourceCategories().stream()).distinct().toList()),List.copyOf(ordered)));
         }
         return result;
     }
@@ -75,7 +77,14 @@ final class DiscoveryBatchMerger {
         boolean sameIdentity=!a.identity().isBlank() && a.identity().equals(b.identity());
         if (sameIdentity) return true;
         if (EventNormalizer.distinctTimedOccurrences(a,b)) return false;
-        if (!locationMatches(a.location(),venue) || !locationMatches(b.location(),venue)) return false;
+        // An extraction has no configured venue yet. Same-page structured data
+        // and the rendered card may describe the same occurrence.
+        if (venue.isBlank()) {
+            if (!left.sourceId().equals(right.sourceId())) return false;
+            if (!a.url().equals(b.url()) && !a.url().equals(left.sourceId()) && !b.url().equals(right.sourceId())) return false;
+            if (!a.location().isBlank() && !b.location().isBlank()
+                    && !locationMatches(a.location(),b.location()) && !locationMatches(b.location(),a.location())) return false;
+        } else if (!locationMatches(a.location(),venue) || !locationMatches(b.location(),venue)) return false;
         // An external unscoped listing cannot lend genres to a different venue.
         if ((!left.official() && a.location().isBlank()) || (!right.official() && b.location().isBlank())) return false;
         var da=EventChangeMonitor.date(a);var db=EventChangeMonitor.date(b);
@@ -84,6 +93,9 @@ final class DiscoveryBatchMerger {
         return a.identity().isBlank() || b.identity().isBlank();
     }
     static boolean locationMatches(String location,String venue) {
-        return location.isBlank() || (" "+EventNormalizer.text(location)+" ").contains(" "+EventNormalizer.text(venue)+" ");
+        if (location.isBlank() || venue.isBlank()) return true;
+        String reported=EventNormalizer.text(location), expected=EventNormalizer.text(venue);
+        return (" "+reported+" ").contains(" "+expected+" ")
+            || reported.replace(" ","").equals(expected.replace(" ",""));
     }
 }
