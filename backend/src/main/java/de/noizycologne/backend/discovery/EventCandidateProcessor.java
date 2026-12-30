@@ -161,7 +161,7 @@ public class EventCandidateProcessor {
      */
     private void reconcileConcertListingShadows(Venue venue,String sourceId,EventExtractor.Event event,
             LocalDate date,String fingerprint,String operation) {
-        if (date==null || event.identity().isBlank() || event.location().isBlank()) return;
+        if (date==null || event.identity().isBlank()) return;
         var type=PartyOnlyPolicy.classify(event,false);
         if (type.type()!=EventTypeClassifier.Type.CONCERT || event.sourceCategories().isEmpty()) return;
         var times=event.starts().stream().map(EventNormalizer::time).distinct().toList();
@@ -181,8 +181,7 @@ public class EventCandidateProcessor {
             boolean weakType=priorType.type()==EventTypeClassifier.Type.UNKNOWN
                 || priorType.type()==EventTypeClassifier.Type.PARTY && priorType.basis()==EventTypeClassifier.Basis.DESCRIPTION;
             if (!old.identity().isBlank() || !EventNormalizer.text(old.title()).equals(EventNormalizer.text(event.title()))
-                    || !EventNormalizer.text(old.location()).replace(" ","").equals(EventNormalizer.text(event.location()).replace(" ",""))
-                    || old.place().merge(event.place()).conflicting()
+                    || !sameReportedPlace(old,event)
                     || !Objects.equals(EventChangeMonitor.date(old),date)
                     || !old.starts().stream().map(EventNormalizer::time).distinct().toList().equals(times)
                     || !weakType) continue;
@@ -198,6 +197,18 @@ public class EventCandidateProcessor {
             store.audit(id,(String)shadow.get("status"),operation,(String)shadow.get("matching_class"));
             if(operation!=null) monitor.rememberOrigin(id,sourceId,event,operation);
         }
+    }
+    /** Missing venue names are not evidence of different venues, but require a complete,
+     * independently corroborated address. Never use a shared address to override two names. */
+    private static boolean sameReportedPlace(EventExtractor.Event old,EventExtractor.Event current) {
+        if(old.place().merge(current.place()).conflicting()) return false;
+        String before=EventNormalizer.text(old.location()).replace(" ",""),now=EventNormalizer.text(current.location()).replace(" ","");
+        if(!before.isBlank() || !now.isBlank()) return !before.isBlank() && before.equals(now);
+        var a=old.place();var b=current.place();
+        return !a.city().isBlank() && !a.street().isBlank() && !a.postalCode().isBlank()
+            && CologneGeography.name(a.city()).equals(CologneGeography.name(b.city()))
+            && CologneGeography.name(a.street()).equals(CologneGeography.name(b.street()))
+            && a.postalCode().equals(b.postalCode());
     }
     private static String candidateFingerprint(EventExtractor.Event event) {
         return EventNormalizer.hash(event.title()+event.starts()+event.state()+event.evidence()+(event.sourceCategories().isEmpty()?"":"|"+event.sourceCategories().stream().sorted().distinct().toList()));

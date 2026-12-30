@@ -96,6 +96,23 @@ class DiscoveryIntegrationTests {
         assertThat(store.candidates("RELEVANT")).noneMatch(row -> Objects.equals(dated.get("id"),row.get("id")) || Objects.equals("Another Artist",row.get("title")));
         assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isZero();
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"same-address","different-address","missing-address"})
+    void concertShadowWithoutVenueNameRequiresCorroboratedAddress(String variant) throws Exception {
+        String title="Underground Artist",day="2027-03-08T19:00",detail=root+"events/artist";
+        var address=new EventPlace("Köln","DE","Example Street 65-67","50825","",null,null,false);
+        var legacyPlace=variant.equals("missing-address") ? EventPlace.empty() : variant.equals("different-address")
+            ? new EventPlace("Köln","DE","Different Street 12","50825","",null,null,false) : address;
+        var legacy=new EventExtractor.Event("",title,root,List.of(day),"","","",legacyPlace);
+        var oldCard=new EventExtractor.Event(detail,title,detail,List.of(),"","","",address,List.of("konzert"));
+        foundEvents(List.of(legacy,oldCard));scheduler.scan();
+        String oldId=requireNonNull(store.jdbc().queryForObject("SELECT id FROM discovery_candidates WHERE venue_id=? AND title=? AND event_date IS NOT NULL",String.class,venue.getId(),title));
+        assertThat(store.candidate(oldId)).containsEntry("status","NEEDS_INQUIRY");
+        var refreshed=new EventExtractor.Event(detail,title,detail,List.of(day),"","","",address,List.of("konzert"));
+        foundEvents(List.of(refreshed));scheduler.scan();scheduler.scan();
+        assertThat(store.candidate(oldId)).containsEntry("status",variant.equals("same-address") ? "IGNORED" : "NEEDS_INQUIRY");
+        assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isZero();
+    }
     @Test void officialWwwAliasReusesSamePageButNotDifferentPathOrDomain() {
         String id=store.source(venue.getId(),root,"OFFICIAL",true);
         assertThat(store.source(venue.getId(),"https://www.new-club.example/","OFFICIAL",true)).isEqualTo(id);
