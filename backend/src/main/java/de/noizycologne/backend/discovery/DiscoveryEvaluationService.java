@@ -64,6 +64,7 @@ public class DiscoveryEvaluationService {
         if(keyword!=null) result.put("keywordWarning",keyword.explanation());
         result.put("reported_location",event.location());
         result.put("genreCoverage",GenreCoverage.assess(event,rules.coverageGenres(),standards));
+        result.put("eventType",PartyOnlyPolicy.classify(event,recognition.parties().size()==1));
         result.put("assessment",new Assessment(recognition,verification,lifecycle,eligible,List.copyOf(blockers)));
         return result;
     }
@@ -97,7 +98,7 @@ public class DiscoveryEvaluationService {
         var keyword=applyKeywords ? keywords.match(event) : null;
         if(keyword!=null) return new EventMatcher.Match("IGNORED",null,keyword.explanation(),"UNVERIFIED");
         var recognition=PartySeriesRecognition.recognize(event.title(),rules.parties(),rules.aliases());
-        if (recognition.parties().isEmpty() && !PartyOnlyPolicy.concert(event) && !EventMatcher.unrelated(event)) {
+        if (recognition.parties().isEmpty() && !PartyOnlyPolicy.blocked(event) && !EventMatcher.unrelated(event)) {
             var coverage=GenreCoverage.assess(event,rules.coverageGenres().isEmpty() ? genres.coverageGenres() : rules.coverageGenres());
             if (coverage.total()>0 && coverage.matched()==0)
                 return new EventMatcher.Match("IGNORED",null,"Explizite Veranstaltungsgenres ohne Portfolio-Bezug: "+String.join(", ",coverage.sourceNames()),"IGNORED");

@@ -36,7 +36,7 @@ public class DiscoveryGenreFilter {
         return !matchingTerms(event,terms).isEmpty();
     }
     static List<String> matchingTerms(EventExtractor.Event event, Collection<String> terms) {
-        if (PartyOnlyPolicy.concert(event)) return List.of();
+        if (PartyOnlyPolicy.blocked(event)) return List.of();
         String text = " " + EventNormalizer.text(event.title() + " " + event.evidence()) + " ";
         Map<String,String> normalized=new TreeMap<>();
         terms.stream().sorted().filter(t -> !EventNormalizer.text(t).isBlank())

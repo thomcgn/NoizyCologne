@@ -7,7 +7,7 @@ import java.util.*;
 
 @Component
 public class EventMatcher {
-    public static final String VERSION = "party-rules-6";
+    public static final String VERSION = "party-rules-7";
     public record Match(String status, String partyId, String reason, String classification) { }
     public static boolean nameMatches(String title, String name) {
         String t=EventNormalizer.text(title), n=EventNormalizer.text(name);
@@ -21,12 +21,15 @@ public class EventMatcher {
         return false;
     }
     static boolean unrelated(EventExtractor.Event event) {
-        return EventNormalizer.text(event.title()+" "+event.evidence()).matches(
-            ".*\\b(poetry slam|comedy|stand up|lesung|reisevortrag|geschlossene gesellschaft|pitchen statt swipen|ausschließlich kölsche musik)\\b.*");
+        return PartyOnlyPolicy.classify(event,false).type()==EventTypeClassifier.Type.OTHER
+            || EventNormalizer.text(event.title()+" "+event.evidence()).matches(".*\\bausschließlich kölsche musik\\b.*");
     }
     public Match match(EventExtractor.Event event, String venueName, List<@NonNull PartySeries> parties,
                        Map<String,List<String>> aliases, Collection<String> genres, boolean approved) {
-        if (PartyOnlyPolicy.concert(event)) return new Match("IGNORED",null,"Konzert statt Clubparty", "IGNORED");
+        var type=PartyOnlyPolicy.classify(event,false);
+        if (type.type()==EventTypeClassifier.Type.CONCERT) return new Match("IGNORED",null,"Konzert statt Clubparty: "+type.reason(), "IGNORED");
+        if (type.type()==EventTypeClassifier.Type.OTHER) return new Match("IGNORED",null,type.reason(),"IGNORED");
+        if (PartyOnlyPolicy.disputed(type)) return new Match("NEEDS_INQUIRY",null,type.reason(),"UNVERIFIED");
         var recognition=PartySeriesRecognition.recognize(event.title(),parties,aliases);
         if (recognition.parties().size()>1) {
             String names=String.join(", ",recognition.parties().stream().map(PartySeriesRecognition.DetectedParty::name).toList());
@@ -48,6 +51,8 @@ public class EventMatcher {
         String reason=party!=null ? "Bekannte Partyreihe erkannt"+standardGenres
                 : hits.isEmpty() ? "Nicht genügend Informationen zur Genrezuordnung; fehlende Angaben sind keine Ablehnung"
                 : "Partyreihe unbekannt, aber musikalisch passend; Genre-Match: "+String.join(", ",hits);
+        if (type.type()==EventTypeClassifier.Type.UNKNOWN && party==null)
+            reason+="; "+type.reason();
         var verification=EventVerification.assess(event,venueName);
         if (!verification.sufficient())
             return new Match("NEEDS_INQUIRY",party,reason+"; "+String.join("; ",verification.reasons()),classification);

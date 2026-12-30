@@ -30,7 +30,7 @@ public class EventChangeMonitor {
     }
     public static String fingerprint(EventExtractor.Event event) {
         return EventNormalizer.hash(EventNormalizer.text(event.title())+"|"+event.starts().stream().map(EventChangeMonitor::normalizedStart).sorted().distinct().toList()
-            +"|"+EventNormalizer.text(event.location())+"|"+Arrays.stream(EventNormalizer.text(event.state()).split(" ")).distinct().sorted().toList()+"|"+EventNormalizer.text(event.evidence())+"|"+event.place());
+            +"|"+EventNormalizer.text(event.location())+"|"+Arrays.stream(EventNormalizer.text(event.state()).split(" ")).distinct().sorted().toList()+"|"+EventNormalizer.text(event.evidence())+"|"+event.place()+(event.sourceCategories().isEmpty()?"":"|"+event.sourceCategories().stream().sorted().distinct().toList()));
     }
     private Set<String> keys(Map<String,Object> row) {
         var keys=new HashSet<>(store.jdbc().queryForList("SELECT identity_key FROM discovery_candidate_identities WHERE candidate_id=?",String.class,row.get("id")));
@@ -63,7 +63,7 @@ public class EventChangeMonitor {
             if(calendarDay==null) throw new IllegalStateException("Kalendereintrag ohne Datum");
             String start=calendarDay.toString()+(entry.get("start_time")==null ? "" : "T"+entry.get("start_time"));
             var old=new EventExtractor.Event("calendar:"+entry.get("id"),(String)entry.get("party_name"),venue.getWebsiteUrl(),List.of(start),"Bestätigter Kalendereintrag", "",venue.getName());
-            if (PartyOnlyPolicy.concert(old)) continue;
+            if (PartyOnlyPolicy.excluded(old)) continue;
             boolean present=observations.stream().filter(Observation::official).anyMatch(o -> Objects.equals(date(old),date(o.event())) && EventMatcher.nameMatches(o.event().title(),old.title()));
             Map<String,Object> reference=new HashMap<>();reference.put("calendar_entry_id",entry.get("id"));
             if(present) {
@@ -73,7 +73,7 @@ public class EventChangeMonitor {
                 }
                 continue;
             }
-            for(var found:observations) if(found.official() && !EventNormalizer.distinctTimedOccurrences(old,found.event()) && Objects.equals(date(old),date(found.event())) && !PartyOnlyPolicy.concert(found.event()))
+            for(var found:observations) if(found.official() && !EventNormalizer.distinctTimedOccurrences(old,found.event()) && Objects.equals(date(old),date(found.event())) && !PartyOnlyPolicy.blocked(found.event()))
                 alert(reference,venue,"POSSIBLE_REPLACEMENT",old,found.event(),sourceUrl(found.sourceId()),"Andere Party am belegten Kalendertag; getrennte Veranstaltungen oder Ersatz prüfen");
         }
         for (var candidate:candidates) {
@@ -86,7 +86,7 @@ public class EventChangeMonitor {
             if(dates.size()>1 || times.size()>1) {
                 var representative=Objects.requireNonNull(officialMatches.getFirst(), "Offizieller Quellenbefund fehlt");
                 var event=representative.event();
-                var conflicting=new EventExtractor.Event(event.identity(),event.title(),event.url(),officialMatches.stream().flatMap(o -> o.event().starts().stream()).distinct().sorted().toList(),officialMatches.stream().map(o -> sourceUrl(o.sourceId())+": "+o.event().starts()).distinct().sorted().collect(java.util.stream.Collectors.joining("\n")), "SOURCE_CONFLICT",event.location(),event.place());
+                var conflicting=new EventExtractor.Event(event.identity(),event.title(),event.url(),officialMatches.stream().flatMap(o -> o.event().starts().stream()).distinct().sorted().toList(),officialMatches.stream().map(o -> sourceUrl(o.sourceId())+": "+o.event().starts()).distinct().sorted().collect(java.util.stream.Collectors.joining("\n")), "SOURCE_CONFLICT",event.location(),event.place(),event.sourceCategories());
                 alert(candidate,venue,"CONFLICTING_SOURCES",old,conflicting,sourceUrl(representative.sourceId()),"Offizielle Quellen nennen widersprüchliche Datums-/Zeitangaben");
                 for(var found:officialMatches) observation((String)candidate.get("id"),found.sourceId(),found.event(),operation);
                 continue;
@@ -117,7 +117,7 @@ public class EventChangeMonitor {
             }
             if (matching.stream().anyMatch(Observation::official)) continue;
             for (var found:observations) {
-                if (!found.official() || PartyOnlyPolicy.concert(found.event()) || date(old)==null || date(found.event())==null) continue;
+                if (!found.official() || PartyOnlyPolicy.blocked(found.event()) || date(old)==null || date(found.event())==null) continue;
                 if(!Objects.equals(date(old),date(found.event()))) {
                     if (!old.identity().isBlank() && !found.event().identity().isBlank() && !keys.contains(identity(found.event()))) continue;
                     if(EventMatcher.nameMatches(found.event().title(),old.title()) || EventMatcher.nameMatches(old.title(),found.event().title()))
@@ -159,6 +159,7 @@ public class EventChangeMonitor {
     public static String classify(EventExtractor.Event old,EventExtractor.Event event,boolean conflict) {
         var verification=EventVerification.assess(event, "");
         if (conflict || verification.conflicting()) return "CONFLICTING_SOURCES";
+        if (!PartyOnlyPolicy.blocked(old) && PartyOnlyPolicy.blocked(event)) return "CONFLICTING_SOURCES";
         String lifecycle=EventLifecycle.signal(event);
         if (lifecycle.equals("CANCELLED")) return "CANCELLATION_DETECTED";
         if (fingerprint(old).equals(fingerprint(event)) || sameMeaning(old,event)) return null;
@@ -179,6 +180,7 @@ public class EventChangeMonitor {
                 .equals(event.starts().stream().map(EventChangeMonitor::normalizedStart).sorted().distinct().toList())
             && EventNormalizer.text(old.location()).equals(EventNormalizer.text(event.location()))
             && EventNormalizer.text(old.evidence()).equals(EventNormalizer.text(event.evidence()))
+            && new HashSet<>(old.sourceCategories()).equals(new HashSet<>(event.sourceCategories()))
             && EventLifecycle.signal(old).equals(EventLifecycle.signal(event))
             && EventVerification.assess(old, "").status().equals(EventVerification.assess(event, "").status());
     }

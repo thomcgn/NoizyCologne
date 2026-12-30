@@ -240,7 +240,7 @@ public class VenueSourceDiscoveryService {
                         .filter(e -> EventNormalizer.text(e.title()).equals(EventNormalizer.text(event.title()))).toList();
                 if (matching.size() != 1) {
                     events.add(new EventExtractor.Event(event.identity(), event.title(), event.url(), event.starts(),
-                            event.evidence(), event.state() + " UNCONFIRMED Detailseite nicht eindeutig auswertbar", event.location(),event.place()));
+                            event.evidence(), event.state() + " UNCONFIRMED Detailseite nicht eindeutig auswertbar", event.location(),event.place(),event.sourceCategories()));
                     continue;
                 }
                 var d = Objects.requireNonNull(matching.get(0), "Detailveranstaltung fehlt");
@@ -255,7 +255,7 @@ public class VenueSourceDiscoveryService {
                 var merged = new EventExtractor.Event(event.identity().isBlank() ? url.toString() : event.identity(),
                         event.title(), url.toString(), starts.stream().distinct().toList(),
                         evidence.substring(0, Math.min(evidence.length(), 8000)), state,
-                        d.location().isBlank() ? event.location() : d.location(),event.place().merge(d.place()));
+                        d.location().isBlank() ? event.location() : d.location(),event.place().merge(d.place()),java.util.stream.Stream.concat(event.sourceCategories().stream(),d.sourceCategories().stream()).distinct().toList());
                 events.add(merged); mergedDetails.computeIfAbsent(url,key -> new ArrayList<>()).add(merged);
             }
             result.add(page.withExtraction(new EventExtractor.Extraction(events, page.extraction().status(),page.extraction().complete())));
@@ -268,7 +268,7 @@ public class VenueSourceDiscoveryService {
             if (eligible.contains(f.url()))
                 return f.withExtraction(new EventExtractor.Extraction(f.extraction().events().stream().map(e ->
                         new EventExtractor.Event(e.identity(), e.title(), e.url(), e.starts(), e.evidence(),
-                                e.state() + " UNCONFIRMED Detailzuordnung unklar", e.location(),e.place())).toList(), f.extraction().status(),f.extraction().complete()));
+                                e.state() + " UNCONFIRMED Detailzuordnung unklar", e.location(),e.place(),e.sourceCategories())).toList(), f.extraction().status(),f.extraction().complete()));
             return f;
         }).toList();
     }

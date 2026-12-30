@@ -21,8 +21,18 @@ public class EventImportService {
         // The same lock covers automatic and manual imports, including parallel JVMs.
         store.jdbc().execute("SELECT pg_advisory_xact_lock(73624602)");
         var c = store.candidate(id);
-        if (PartyOnlyPolicy.concert((String)c.get("title"),(String)c.get("evidence")) || PartyOnlyPolicy.concert(evaluator.event(c)))
+        var rawEvent=evaluator.event(c);
+        var type=PartyOnlyPolicy.classify(rawEvent,false);
+        String storedTitle=Objects.toString(c.get("title"),"");
+        String storedEvidence=Objects.toString(c.get("evidence"),"");
+        var legacyType=Objects.equals(storedTitle,rawEvent.title()) && Objects.equals(storedEvidence,rawEvent.evidence())
+            ? type : EventTypeClassifier.classify(storedTitle,storedEvidence,List.of(),false);
+        if (type.type()==EventTypeClassifier.Type.CONCERT || legacyType.type()==EventTypeClassifier.Type.CONCERT)
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,"Konzerte sind von der Discovery-Übernahme ausgeschlossen");
+        if (type.type()==EventTypeClassifier.Type.OTHER || legacyType.type()==EventTypeClassifier.Type.OTHER)
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,"Nicht-Party-Veranstaltungen sind von der Discovery-Übernahme ausgeschlossen");
+        if (PartyOnlyPolicy.disputed(type) || PartyOnlyPolicy.disputed(legacyType))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Veranstaltungstyp zuerst eindeutig klären");
         String lifecycle=EventLifecycle.signal(evaluator.event(c));
         if (List.of("CANCELLED","CANCELLATION_UNCONFIRMED","POSTPONED","RESCHEDULED").contains(lifecycle))
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Absage oder Verschiebung zuerst im Änderungsworkflow klären");

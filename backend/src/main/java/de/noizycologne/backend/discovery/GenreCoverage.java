@@ -20,12 +20,12 @@ public final class GenreCoverage {
     public static Result assess(EventExtractor.Event event,List<@NonNull Genre> genres) { return assess(event,genres,List.of()); }
     public static Result assess(EventExtractor.Event event,List<@NonNull Genre> genres,Collection<String> standards) {
         String evidence=event.evidence().replaceAll("https?://[^\\s\"<>]+", " ");
-        var facts=new EventExtractor.Event(event.identity(),event.title(),event.url(),event.starts(),evidence,event.state(),event.location(),event.place());
+        var facts=new EventExtractor.Event(event.identity(),event.title(),event.url(),event.starts(),evidence,event.state(),event.location(),event.place(),event.sourceCategories());
         Map<String,Genre> source=new LinkedHashMap<>();
         // Keep compound names as one genre; a source saying Hard Rock does not also say Rock.
         String normalized=EventNormalizer.text(facts.title()+" "+facts.evidence());
         List<@NonNull Hit> hits=new ArrayList<>(),accepted=new ArrayList<>();
-        if (!PartyOnlyPolicy.concert(event)) for (var genre:genres) for (String term:genre.terms()) {
+        if (!PartyOnlyPolicy.blocked(event)) for (var genre:genres) for (String term:genre.terms()) {
             String name=EventNormalizer.text(term);if (name.isBlank()) continue;
             var pattern=Pattern.compile("(?<![\\p{L}\\p{N}])"+Pattern.quote(name)+"(?:party|partys|parties)?(?![\\p{L}\\p{N}])").matcher(normalized);
             while (pattern.find()) hits.add(new Hit(genre,pattern.start(),pattern.end()));

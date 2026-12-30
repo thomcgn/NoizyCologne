@@ -37,13 +37,13 @@ public class DiscoveryGeographyService {
     public EventExtractor.@NonNull Event effective(Map<String,Object> row) {
         var event=event(row);
         if(row.get("confirmed_place") instanceof String place && signature(event).equals(row.get("confirmed_fingerprint")))
-            return new EventExtractor.Event(event.identity(),event.title(),event.url(),event.starts(),event.evidence(),event.state(),event.location(),JsonValues.readRequired(json,place,EventPlace.class));
+            return new EventExtractor.Event(event.identity(),event.title(),event.url(),event.starts(),event.evidence(),event.state(),event.location(),JsonValues.readRequired(json,place,EventPlace.class),event.sourceCategories());
         return event;
     }
     private EventExtractor.@NonNull Event canonical(EventExtractor.Event event) {
         String identity=event.identity();
         if(identity.startsWith("https://")) try{identity=CanonicalSourceUrl.reference(identity);}catch(IllegalArgumentException ignored){/* Non-URL IDs remain opaque. */}
-        return new EventExtractor.Event(identity,event.title(),CanonicalSourceUrl.of(event.url().split("#",2)[0]),event.starts(),event.evidence(),event.state(),event.location(),event.place());
+        return new EventExtractor.Event(identity,event.title(),CanonicalSourceUrl.of(event.url().split("#",2)[0]),event.starts(),event.evidence(),event.state(),event.location(),event.place(),event.sourceCategories());
     }
     public record Finding(String id,String sourceId,EventExtractor.@NonNull Event event,CologneGeography.@NonNull Result result,String candidateId) { }
     @Transactional
@@ -123,7 +123,7 @@ public class DiscoveryGeographyService {
         String selected=venueId;
         if(selected==null || selected.isBlank()){if(newName==null || newName.isBlank())throw new IllegalArgumentException("Location wählen oder neue Location benennen");selected=venues.saveAndFlush(new Venue(newName.trim(),"")).getId();}
         var place=new EventPlace("Köln","DE",street,"",original.place().reference(),original.place().latitude(),original.place().longitude(),original.place().conflicting());
-        var event=new EventExtractor.Event(original.identity(),original.title(),original.url(),original.starts(),original.evidence(),original.state(),original.location(),place);
+        var event=new EventExtractor.Event(original.identity(),original.title(),original.url(),original.starts(),original.evidence(),original.state(),original.location(),place,original.sourceCategories());
         remember(selected,event,proof);
         store.jdbc().update("UPDATE discovery_geo_events SET confirmed_place=?,confirmed_fingerprint=? WHERE id=?",json.writeValueAsString(place),signature(original),row.get("id"));
         var finding=record((String)row.get("source_id"),original);

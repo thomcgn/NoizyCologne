@@ -52,7 +52,7 @@ public class DiscoveryOnboardingService {
             for (var event:unique.values()) {
                 var recognized=PartySeriesRecognition.recognize(event.title(),rules.parties(),rules.aliases());
                 recognized.parties().forEach(party -> known.add(party.id()));
-                if (!PartyOnlyPolicy.concert(event) && (!recognized.parties().isEmpty() || DiscoveryGenreFilter.matches(event,rules.genres()))) partyCount++;
+                if (PartyOnlyPolicy.classify(event,recognized.parties().size()==1).type()==EventTypeClassifier.Type.PARTY && (!recognized.parties().isEmpty() || DiscoveryGenreFilter.matches(event,rules.genres()))) partyCount++;
             }
             List<@NonNull String> problems=new ArrayList<>();
             for (var source:sources) {
