@@ -32,7 +32,7 @@ public final class EventVerification {
         if (days.size()>1) conflicts.add("Widersprüchliche Starttage in den Quellenangaben");
         if (times.size()>1) conflicts.add("Widersprüchliche Startzeiten in den Quellenangaben");
         String venue=EventNormalizer.text(venueName), location=EventNormalizer.text(event.location());
-        if (!venue.isBlank() && !location.isBlank() && !(" "+location+" ").contains(" "+venue+" "))
+        if (!DiscoveryBatchMerger.locationMatches(location,venue))
             conflicts.add("Abweichende Location in der Quelle");
         if (state.matches(".*\\b(source conflict|data conflict|location widerspruch|abweichende location)\\b.*"))
             conflicts.add("Widersprüchliche Quellen- oder Locationangabe");

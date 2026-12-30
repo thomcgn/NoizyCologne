@@ -84,13 +84,20 @@ public class EventExtractor {
                 String state = riskyState(item.text());
                 var label=item.selectFirst(profile.dateSelector().isBlank() ? ".date, "+dateSelector : dateSelector);
                 String dateLabel=label==null ? "" : label.text();
+                // Cards may render the date as plain text beside the title, not a time element.
+                if (dates.isEmpty() && dateLabel.isBlank() && profile.dateSelector().isBlank()) {
+                    var titleScope=title.parent();
+                    if (titleScope!=null) dateLabel=plainDateLabel(titleScope);
+                }
                 if(dates.isEmpty() && !dateLabel.isBlank()) dates=GermanProgramText.starts(dateLabel);
                 htmlEvents.add(new HtmlEvent(item,new Event(!item.attr("data-event-id").isBlank() ? item.attr("data-event-id") : url.equals(page.url().toString()) ? "" : url, clip(title.text(), 500), url,
                         GermanProgramText.eventStarts(dates,item.text()), htmlEvidence(item), state, locationName(item),htmlPlace(item),htmlCategories(item)),dateLabel));
             }
             // Generic detail pages with a semantic start date.
-            var heading = doc.selectFirst("h1");
-            var date = doc.selectFirst("[itemprop=startDate], time[datetime]");
+            var main=doc.selectFirst("main");
+            Element detailScope=main==null ? doc.body() : main;
+            var heading = detailScope.selectFirst("h1");
+            var date = detailScope.selectFirst("[itemprop=startDate], time[datetime]");
             if (htmlEvents.isEmpty() && heading != null && date != null) {
                 String detailUrl=page.url().toString();
                 var canonical=doc.selectFirst("link[rel=canonical][href]");
@@ -98,9 +105,9 @@ public class EventExtractor {
                     var resolved=SafeUrls.parse(canonical.absUrl("href"));
                     if(resolved.getHost().equalsIgnoreCase(page.url().getHost())) detailUrl=resolved.toString();
                 } catch(IllegalArgumentException ignored) { /* Untrusted canonical links cannot change event identity. */ }
-                htmlEvents.add(new HtmlEvent(doc.body(),new Event(detailUrl, clip(heading.text(), 500), detailUrl,
-                        GermanProgramText.eventStarts(List.of(date.hasAttr("datetime") ? date.attr("datetime") : date.attr("content")),doc.body().text()),
-                        htmlEvidence(doc.body()), riskyState(doc.body().text()), "",htmlPlace(doc),htmlCategories(doc.body())),date.text()));
+                htmlEvents.add(new HtmlEvent(detailScope,new Event(detailUrl, clip(heading.text(), 500), detailUrl,
+                        GermanProgramText.eventStarts(List.of(date.hasAttr("datetime") ? date.attr("datetime") : date.attr("content")),detailScope.text()),
+                        htmlEvidence(detailScope), riskyState(detailScope.text()), locationName(detailScope),htmlPlace(detailScope),htmlCategories(detailScope)),date.text()));
             }
         }
         if (events.isEmpty() && htmlEvents.isEmpty() && profile.itemSelector().isBlank()) genericCards(doc,page.url().toString(),htmlEvents);
@@ -182,6 +189,26 @@ public class EventExtractor {
         }catch(IllegalArgumentException ignored) { /* Keep the card identity within this website. */ }
         return page;
     }
+    /** Bounded title-local full date label; never infer a date from a description or another card. */
+    private static String plainDateLabel(Element scope) {
+        String selected="";
+        Set<LocalDate> days=new HashSet<>();
+        for (var element:scope.select("div,span,p,dd,td,strong")) {
+            if (element.childrenSize()!=0 || element.closest("nav,footer,aside,button,[role=dialog]")!=null) continue;
+            String value=element.text().trim();
+            if (value.length()>80 || !value.matches("^\\d{1,2}\\.\\s*(?:\\d{1,2}|\\p{L}+)\\.?\\s*\\d{4}(?:\\s.*)?$")) continue;
+            var parsed=GermanProgramText.starts(value);
+            for (String start:parsed) {
+                var day=EventNormalizer.date(start);
+                if (day!=null) {
+                    days.add(day);
+                    if (selected.isBlank()) selected=value;
+                }
+            }
+        }
+        return days.size()==1 ? selected : "";
+    }
+
     private static List<@NonNull String> recognizedCategories(List<@NonNull String> labels) {
         List<@NonNull String> categories = new ArrayList<>();
         for (String label : labels) {
@@ -196,7 +223,9 @@ public class EventExtractor {
     private static List<@NonNull String> htmlCategories(Element card) {
         List<@NonNull String> labels=new ArrayList<>();
         for (var element:card.select("[itemprop=eventType], [itemprop=category], [data-category], span, div, p, dd")) {
-            if(element.closest("nav,header,footer,aside,button,[role=dialog],h1,h2,h3,h4")!=null) continue;
+            if(element.closest("nav,footer,aside,button,[role=dialog],h1,h2,h3,h4")!=null) continue;
+            var header=element.closest("header");
+            if(header!=null && header!=card && !header.parents().contains(card)) continue;
             if(element.hasAttr("data-category")) labels.add(Objects.requireNonNull(element.attr("data-category")));
             if(element.childrenSize()==0) labels.add(Objects.requireNonNull(element.text()));
         }
