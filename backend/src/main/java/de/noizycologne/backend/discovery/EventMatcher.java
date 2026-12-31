@@ -7,7 +7,7 @@ import java.util.*;
 
 @Component
 public class EventMatcher {
-    public static final String VERSION = "party-rules-8";
+    public static final String VERSION = "party-rules-9";
     public record Match(String status, String partyId, String reason, String classification) { }
     public static boolean nameMatches(String title, String name) {
         String t=EventNormalizer.text(title), n=EventNormalizer.text(name);
@@ -26,6 +26,10 @@ public class EventMatcher {
     }
     public Match match(EventExtractor.Event event, String venueName, List<@NonNull PartySeries> parties,
                        Map<String,List<String>> aliases, Collection<String> genres, boolean approved) {
+        return match(event,parties,aliases,genres,approved,EventVerification.assess(event,venueName));
+    }
+    Match match(EventExtractor.Event event,List<@NonNull PartySeries> parties,
+                Map<String,List<String>> aliases,Collection<String> genres,boolean approved,EventVerification.Result verification) {
         var type=PartyOnlyPolicy.classify(event,false);
         if (type.type()==EventTypeClassifier.Type.CONCERT) return new Match("IGNORED",null,"Konzert statt Clubparty: "+type.reason(), "IGNORED");
         if (type.type()==EventTypeClassifier.Type.OTHER) return new Match("IGNORED",null,type.reason(),"IGNORED");
@@ -53,7 +57,6 @@ public class EventMatcher {
                 : "Partyreihe unbekannt, aber musikalisch passend; Genre-Match: "+String.join(", ",hits);
         if (type.type()==EventTypeClassifier.Type.UNKNOWN && party==null)
             reason+="; "+type.reason();
-        var verification=EventVerification.assess(event,venueName);
         if (!verification.sufficient())
             return new Match("NEEDS_INQUIRY",party,reason+"; "+String.join("; ",verification.reasons()),classification);
         String lifecycle=EventLifecycle.signal(event);

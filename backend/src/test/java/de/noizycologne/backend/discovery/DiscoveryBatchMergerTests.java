@@ -139,4 +139,31 @@ class DiscoveryBatchMergerTests {
             .containsExactly("Quellenbefunde nennen unterschiedliche Veranstaltungsorte");
     }
 
+    @Test void sameWebsiteWithoutDetailReferenceOrPlaceDoesNotProveOccurrence() {
+        var address=new EventPlace("Köln","DE","Example Street 65","50825","",null,null,false);
+        var page=new EventExtractor.Event("","Artist","https://club.example/events",List.of("2027-01-08T23:00"),"","","");
+        var detail=new EventExtractor.Event("https://club.example/events/100","Artist","https://club.example/events/100",
+            page.starts(),"","","",address);
+        assertThat(DiscoveryBatchMerger.sameExactOccurrence(page,detail)).isFalse();
+        var corroborated=new EventExtractor.Event("",page.title(),page.url(),page.starts(),"","","",address);
+        assertThat(DiscoveryBatchMerger.sameExactOccurrence(corroborated,detail)).isTrue();
+    }
+
+    @Test void officialProgrammeHallLabelsAreInformativeButDateConflictsRemainBlocking() {
+        var url="https://www.club.example/events/100";
+        var first=new EventExtractor.Event(url,"Party",url,List.of("2027-01-08T23:00"),"Party","","Hall A");
+        var second=new EventExtractor.Event(url,"Party",url,first.starts(),"Party","","Hall B");
+        var merged=requireNonNull(DiscoveryBatchMerger.merge(List.of(
+            new DiscoveryBatchMerger.Input("listing",first,true,true),
+            new DiscoveryBatchMerger.Input("detail",second,true,true)),"Club").getFirst());
+        assertThat(SafeUrls.ownsProgramme("https://club.example/",url)).isTrue();
+        assertThat(SafeUrls.ownsProgramme("https://club.example/","https://club.example.other.example/events/100")).isFalse();
+        assertThat(EventVerification.assess(merged.event(),"Club",true).sufficient()).isTrue();
+        assertThat(EventVerification.assess(merged.event(),"Club",false).conflicting()).isTrue();
+        var conflicting=new EventExtractor.Event(url,"Party",url,List.of("2027-01-08T23:00","2027-01-08T22:00"),"Party","","Hall B");
+        assertThat(EventVerification.assess(conflicting,"Club",true).conflicting()).isTrue();
+        assertThat(EventChangeMonitor.classify(first,second,false,true)).isNull();
+        assertThat(EventChangeMonitor.classify(first,conflicting,false,true)).isEqualTo("CONFLICTING_SOURCES");
+    }
+
 }

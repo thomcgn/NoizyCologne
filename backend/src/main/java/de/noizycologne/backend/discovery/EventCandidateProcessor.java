@@ -148,6 +148,9 @@ public class EventCandidateProcessor {
                 || !EventVerification.assess(current,venue).sufficient()) return false;
         if (!before.location().isBlank() && !current.location().isBlank()
                 && !EventNormalizer.text(before.location()).equals(EventNormalizer.text(current.location()))) return false;
+        return compatibleStartTimes(before,current);
+    }
+    private static boolean compatibleStartTimes(EventExtractor.Event before,EventExtractor.Event current) {
         return java.util.stream.Stream.concat(before.starts().stream(),current.starts().stream())
             .map(EventNormalizer::time).filter(Objects::nonNull).distinct().count()<=1;
     }
@@ -204,11 +207,7 @@ public class EventCandidateProcessor {
         if(old.place().merge(current.place()).conflicting()) return false;
         String before=EventNormalizer.text(old.location()).replace(" ",""),now=EventNormalizer.text(current.location()).replace(" ","");
         if(!before.isBlank() || !now.isBlank()) return !before.isBlank() && before.equals(now);
-        var a=old.place();var b=current.place();
-        return !a.city().isBlank() && !a.street().isBlank() && !a.postalCode().isBlank()
-            && CologneGeography.name(a.city()).equals(CologneGeography.name(b.city()))
-            && CologneGeography.name(a.street()).equals(CologneGeography.name(b.street()))
-            && a.postalCode().equals(b.postalCode());
+        return old.place().sameConfirmedAddress(current.place());
     }
     static final String OCCURRENCE_DUPLICATE="Automatisch zusammengeführte Termindublette";
     static boolean archivedOccurrence(Map<String,Object> row) {
@@ -311,7 +310,7 @@ public class EventCandidateProcessor {
         // The same event can be exposed as JSON-LD, a text list and a detail URL.
         if (previous.isEmpty() && date!=null && !evaluator.verification(event,venue.getId(),venue.getName()).conflicting()) {
             var sameOccurrence=store.jdbc().queryForList("SELECT * FROM discovery_candidates WHERE venue_id=? AND event_date=?",venue.getId(),date)
-                .stream().filter(c -> !archivedOccurrence(c) && !EventNormalizer.distinctTimedOccurrences(evaluator.event(c),event)
+                .stream().filter(c -> !archivedOccurrence(c) && compatibleStartTimes(evaluator.event(c),event)
                     && (EventMatcher.nameMatches(event.title(),(String)c.get("title")) || EventMatcher.nameMatches((String)c.get("title"),event.title()))).toList();
             if (!sameOccurrence.isEmpty()) previous=List.of(sameOccurrence.stream().min(
                 Comparator.<Map<String,Object>,Integer>comparing(c -> "AUTOMATIC".equals(c.get("decision_origin")) ? 1 : 0)
@@ -360,7 +359,7 @@ public class EventCandidateProcessor {
             return;
         }
         if (old!=null && old.get("calendar_entry_id")!=null
-                && (EventChangeMonitor.classify(evaluator.event(old),event,false)==null
+                && (EventChangeMonitor.classify(evaluator.event(old),event,false,SafeUrls.ownsProgramme(venue.getWebsiteUrl(),event.url()))==null
                     || !sourceId.equals(old.get("source_id")) && compatibleFallback(evaluator.event(old),event,venue.getName())
                     && !Boolean.TRUE.equals(store.jdbc().queryForObject("SELECT EXISTS(SELECT 1 FROM event_changes WHERE candidate_id=? AND blocks_publication)",Boolean.class,old.get("id"))))) {
             store.jdbc().update("UPDATE discovery_candidates SET raw_event=?,fingerprint=?,evidence=?,source_url=?,updated_at=now() WHERE id=?",

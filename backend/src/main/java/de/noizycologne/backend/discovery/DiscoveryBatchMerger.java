@@ -36,7 +36,7 @@ final class DiscoveryBatchMerger {
             var times=starts.stream().map(EventNormalizer::time).filter(Objects::nonNull).distinct().toList();
             boolean conflict=dates.size()>1 || times.size()>1
                 || ordered.stream().map(i -> EventLifecycle.signal(i.event())).distinct().count()>1
-                || ordered.stream().anyMatch(i -> EventVerification.assess(i.event(),"").conflicting());
+                || ordered.stream().anyMatch(i -> EventVerification.assess(i.event(),"",true).conflicting());
             if (dates.size()==1 && times.size()<=1) starts=List.of(dates.getFirst()+(times.isEmpty() ? "" : "T"+times.getFirst()));
             StringBuilder states=new StringBuilder();StringBuilder evidence=new StringBuilder();
             for (var origin:ordered) {
@@ -122,11 +122,12 @@ final class DiscoveryBatchMerger {
             if (SafeUrls.sameWebsitePage(first,second) &&
                     (detailReference(a,first) || detailReference(b,second))) return true;
         } catch (IllegalArgumentException ex) { return false; }
-        // Never conflate different halls on the same programme merely because
-        // they use one website. A missing label is not a contradictory hall.
+        // A shared website is not itself an occurrence ID. Require corroboration
+        // by a detail reference, a matching reported place or a complete address.
         String first=EventNormalizer.text(a.location()).replace(" ","");
         String second=EventNormalizer.text(b.location()).replace(" ","");
-        return (first.isBlank() || second.isBlank() || first.equals(second)) && !a.place().merge(b.place()).conflicting();
+        if (first.isBlank() || second.isBlank()) return a.place().sameConfirmedAddress(b.place());
+        return first.equals(second) && !a.place().merge(b.place()).conflicting();
     }
     private static boolean detailReference(EventExtractor.Event event,java.net.URI url) {
         try {
