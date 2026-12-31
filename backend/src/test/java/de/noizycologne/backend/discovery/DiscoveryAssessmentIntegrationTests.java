@@ -50,6 +50,23 @@ class DiscoveryAssessmentIntegrationTests {
     }
     private Map<String,Object> candidate() { return store.jdbc().queryForMap("SELECT * FROM discovery_candidates WHERE venue_id=?",venue.getId()); }
     private int calendarCount() { return requireNonNull(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())); }
+    @Test void sharedOfficialProgrammeHallDoesNotRequireReviewOrCreateChange() throws Exception {
+        List<@NonNull String> start=List.of(requireNonNull(day+"T23:00"));
+        var first=new EventExtractor.Event("shared-party","NEON PARADISE",root+"events/shared",
+            start,"Indie DJs","","Hall B");
+        scan(first);
+        assertThat(calendarCount()).isEqualTo(1);
+        assertThat(controller.candidate((String)candidate().get("id"))).containsEntry("reported_location","Hall B");
+        var both=new EventExtractor.Event("shared-party","NEON PARADISE",root+"events/shared",
+            start,"Indie DJs","SOURCE_LOCATION_CONFLICT","Hall A & Hall B");
+        scan(both);
+        assertThat(calendarCount()).isEqualTo(1);
+        assertThat(candidate()).containsEntry("status","IMPORTED");
+        assertThat(store.jdbc().queryForObject("SELECT count(*) FROM event_changes WHERE candidate_id=?",Integer.class,candidate().get("id"))).isZero();
+        var foreign=new EventExtractor.Event("shared-party","NEON PARADISE","https://other.example/events/shared",
+            start,"Indie DJs","","Hall B");
+        assertThat(EventVerification.assess(foreign,venue.getName(),false).conflicting()).isTrue();
+    }
     @Test void cooperationSurvivesPersistenceAndApiAndRequiresManualSingleAssignment() throws Exception {
         scan(event("NEON PARADISE VS. NEON KULT VOL: 2 THE REVENGE",List.of(requireNonNull(day.toString())),"UNCONFIRMED"));
         var candidate=candidate();

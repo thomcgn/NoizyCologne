@@ -53,6 +53,12 @@ public final class SafeUrls {
         if(first.isBlank() || second.isBlank()) return false;
         return first.replaceFirst("^www\\.","").equals(second.replaceFirst("^www\\.",""));
     }
+    /** A configured venue website is authoritative for its own programme, including hall labels. */
+    static boolean ownsProgramme(String website,String eventUrl) {
+        if (website==null || website.isBlank()) return false;
+        try { return sameWebsite(parse(website),parse(eventUrl)); }
+        catch (IllegalArgumentException ex) { return false; }
+    }
     static boolean sameWebsitePage(URI left,URI right) {
         return sameWebsite(left,right)
             && (left.getRawPath().isEmpty()?"/":left.getRawPath()).equals(right.getRawPath().isEmpty()?"/":right.getRawPath())

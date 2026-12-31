@@ -25,6 +25,7 @@ class DiscoveryIntegrationTests {
     @Autowired PartySeriesRepository parties;
     @Autowired EventImportService importer;
     @Autowired DiscoveryEvaluationService evaluation;
+    @Autowired EventCandidateProcessor processor;
     @Autowired de.noizycologne.backend.calendar.CalendarEntryService calendar;
     final Set<String> extraParties=new HashSet<>();
     @MockitoBean VenueSourceDiscoveryService discovery;
@@ -52,6 +53,37 @@ class DiscoveryIntegrationTests {
 
     void foundEvents(List<EventExtractor.@org.jspecify.annotations.NonNull Event> events) throws Exception {
         when(discovery.discover(eq(root),any(),any())).thenReturn(List.of(new VenueSourceDiscoveryService.Found(URI.create(root),new EventExtractor.Extraction(events,"EVENTS_FOUND"))));
+    }
+    @Test void timedListingAndConflictingDetailReuseOneCandidateAndArchiveExistingUntouchedDuplicate() {
+        String sourceId=store.source(venue.getId(),root,"OFFICIAL",true);
+        String url=root+"events/kinky-circus";
+        String title="Kinky Circus";
+        var listing=new EventExtractor.Event("",title,root,List.of("2027-01-09T20:45:00Z"),"Party","",venue.getName());
+        var detail=new EventExtractor.Event(url,title,url,List.of("2027-01-09T21:45"),"Party","SOURCE_CONFLICT",venue.getName());
+        var rules=evaluation.rules();
+        processor.process(venue,sourceId,listing,rules.parties(),rules.aliases(),new ArrayList<>(rules.genres()),true,null);
+        String original=requireNonNull(store.jdbc().queryForObject("SELECT id FROM discovery_candidates WHERE venue_id=?",String.class,venue.getId()));
+        processor.process(venue,sourceId,detail,rules.parties(),rules.aliases(),new ArrayList<>(rules.genres()),true,null);
+        assertThat(store.jdbc().queryForObject("SELECT count(*) FROM discovery_candidates WHERE venue_id=?",Integer.class,venue.getId())).isEqualTo(1);
+        assertThat(store.candidate(original)).containsEntry("status","NEEDS_INQUIRY");
+        // Simulate an existing shadow created before reconciliation was corrected.
+        String shadow=UUID.randomUUID().toString();
+        String shadowUrl=root+"events/kinky-circus-alias";
+        var historic=new EventExtractor.Event(shadowUrl,title,shadowUrl,detail.starts(),"Party","",venue.getName());
+        String key=EventChangeMonitor.identity(historic);
+        store.jdbc().update("""
+            INSERT INTO discovery_candidates(id,venue_id,source_id,identity_key,fingerprint,title,source_url,event_date,start_time,evidence,status,reason,raw_event)
+            SELECT ?,venue_id,source_id,?,fingerprint,title,?,event_date,start_time,evidence,'NEEDS_INQUIRY',reason,raw_event
+            FROM discovery_candidates WHERE id=?
+            """,shadow,key,shadowUrl,original);
+        store.jdbc().update("UPDATE discovery_candidates SET raw_event=? WHERE id=?",evaluation.raw(historic),shadow);
+        store.jdbc().update("INSERT INTO discovery_candidate_identities(venue_id,identity_key,candidate_id) VALUES (?,?,?)",venue.getId(),key,shadow);
+        for(var event:List.of(detail,historic,listing,detail))
+            processor.process(venue,sourceId,event,rules.parties(),rules.aliases(),new ArrayList<>(rules.genres()),true,null);
+        assertThat(store.jdbc().queryForObject("SELECT count(*) FROM discovery_candidates WHERE venue_id=? AND status='NEEDS_INQUIRY'",Integer.class,venue.getId())).isEqualTo(1);
+        assertThat(store.jdbc().queryForObject("SELECT count(*) FROM discovery_candidates WHERE venue_id=? AND status='DUPLICATE'",Integer.class,venue.getId())).isEqualTo(1);
+        assertThat(store.jdbc().queryForObject("SELECT count(DISTINCT candidate_id) FROM discovery_candidate_identities WHERE venue_id=?",Integer.class,venue.getId())).isEqualTo(1);
+        assertThat(store.jdbc().queryForObject("SELECT count(*) FROM calendar_entries WHERE location_id=?",Integer.class,venue.getId())).isZero();
     }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"official","www-redirect","external"})

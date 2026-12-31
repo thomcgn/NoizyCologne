@@ -14,6 +14,9 @@ public final class EventVerification {
         public boolean conflicting() { return status.equals("CONFLICTING_DATA"); }
     }
     public static Result assess(EventExtractor.Event event,String venueName) {
+        return assess(event,venueName,false);
+    }
+    static Result assess(EventExtractor.Event event,String venueName,boolean officialProgramme) {
         List<@NonNull String> missing=new ArrayList<>();
         List<@NonNull String> conflicts=new ArrayList<>();
         List<@NonNull String> speculative=new ArrayList<>();
@@ -32,10 +35,12 @@ public final class EventVerification {
         if (days.size()>1) conflicts.add("Widersprüchliche Starttage in den Quellenangaben");
         if (times.size()>1) conflicts.add("Widersprüchliche Startzeiten in den Quellenangaben");
         String venue=EventNormalizer.text(venueName), location=EventNormalizer.text(event.location());
-        if (!DiscoveryBatchMerger.locationMatches(location,venue))
-            conflicts.add("Abweichende Location in der Quelle");
+        if (!officialProgramme && !DiscoveryBatchMerger.locationMatches(location,venue))
+            conflicts.add("Veranstaltungsort laut Quelle: „"+event.location()+"“; zugeordnete Location: „"+venueName+"“");
+        if (!officialProgramme && state.contains("source location conflict"))
+            conflicts.add("Quellenbefunde nennen unterschiedliche Veranstaltungsorte");
         if (state.matches(".*\\b(source conflict|data conflict|location widerspruch|abweichende location)\\b.*"))
-            conflicts.add("Widersprüchliche Quellen- oder Locationangabe");
+            conflicts.add("Widersprüchliche Angaben innerhalb der Quellenbefunde");
         if (state.matches(".*\\b(tentative|speculative|speculative timezone|termin unbestätigt|unbestätigter termin|unbekannte zeitzone)\\b.*")
                 || state.matches(".*\\bfreitag (oder|und) samstag\\b.*"))
             speculative.add("Terminangaben sind vorläufig oder nicht zuverlässig interpretierbar");

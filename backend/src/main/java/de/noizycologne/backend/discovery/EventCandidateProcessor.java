@@ -148,6 +148,9 @@ public class EventCandidateProcessor {
                 || !EventVerification.assess(current,venue).sufficient()) return false;
         if (!before.location().isBlank() && !current.location().isBlank()
                 && !EventNormalizer.text(before.location()).equals(EventNormalizer.text(current.location()))) return false;
+        return compatibleStartTimes(before,current);
+    }
+    private static boolean compatibleStartTimes(EventExtractor.Event before,EventExtractor.Event current) {
         return java.util.stream.Stream.concat(before.starts().stream(),current.starts().stream())
             .map(EventNormalizer::time).filter(Objects::nonNull).distinct().count()<=1;
     }
@@ -204,11 +207,44 @@ public class EventCandidateProcessor {
         if(old.place().merge(current.place()).conflicting()) return false;
         String before=EventNormalizer.text(old.location()).replace(" ",""),now=EventNormalizer.text(current.location()).replace(" ","");
         if(!before.isBlank() || !now.isBlank()) return !before.isBlank() && before.equals(now);
-        var a=old.place();var b=current.place();
-        return !a.city().isBlank() && !a.street().isBlank() && !a.postalCode().isBlank()
-            && CologneGeography.name(a.city()).equals(CologneGeography.name(b.city()))
-            && CologneGeography.name(a.street()).equals(CologneGeography.name(b.street()))
-            && a.postalCode().equals(b.postalCode());
+        return old.place().sameConfirmedAddress(current.place());
+    }
+    static final String OCCURRENCE_DUPLICATE="Automatisch zusammengeführte Termindublette";
+    static boolean archivedOccurrence(Map<String,Object> row) {
+        return "DUPLICATE".equals(row.get("status")) && OCCURRENCE_DUPLICATE.equals(row.get("automatic_reason"));
+    }
+    private List<Map<String,Object>> byIdentity(String venue,String identity) {
+        // Alias mappings are authoritative after an existing shadow is archived.
+        return store.jdbc().queryForList("""
+            SELECT c.* FROM discovery_candidates c WHERE c.venue_id=? AND c.id=COALESCE(
+              (SELECT candidate_id FROM discovery_candidate_identities WHERE venue_id=? AND identity_key=?),
+              (SELECT id FROM discovery_candidates WHERE venue_id=? AND identity_key=?))
+            """,venue,venue,identity,venue,identity);
+    }
+    private static boolean containsCandidate(List<Map<String,Object>> rows,Map<String,Object> candidate) {
+        return rows.stream().anyMatch(row -> Objects.equals(row.get("id"),candidate.get("id")));
+    }
+    private static boolean untouchedOpen(Map<String,Object> row) {
+        return "AUTOMATIC".equals(row.get("decision_origin")) && row.get("calendar_entry_id")==null
+            && row.get("party_id")==null && List.of("NEEDS_REVIEW","NEEDS_INQUIRY","READY").contains(row.get("status"))
+            && "NONE".equals(row.get("inquiry_status")) && Objects.toString(row.get("dm_text"),"").isBlank()
+            && row.get("keyword_release_version")==null;
+    }
+    private void archiveOccurrence(Map<String,Object> shadow,String canonical,String venue,String operation) {
+        String id=(String)shadow.get("id");
+        // Preserve all existing decisions, observations and alerts; never archive
+        // a row with an editorially handled change or a replacement association.
+        int updated=store.jdbc().update("""
+            UPDATE discovery_candidates SET previous_status=status,status='DUPLICATE',
+              reason=?,automatic_reason=?,updated_at=now(),evaluated_at=now(),last_evaluation_id=?
+            WHERE id=? AND NOT EXISTS(SELECT 1 FROM event_changes x WHERE x.candidate_id=?
+              AND (x.state<>'OPEN' OR x.inquiry_status<>'NONE' OR x.dm_text<>'' OR x.answer<>''))
+              AND NOT EXISTS(SELECT 1 FROM event_cancellations x WHERE x.replacement_candidate_id=?)
+            """,OCCURRENCE_DUPLICATE+": "+canonical,OCCURRENCE_DUPLICATE,operation,id,id,id);
+        if(updated==0) return;
+        store.jdbc().update("UPDATE discovery_candidate_identities SET candidate_id=? WHERE venue_id=? AND candidate_id=?",canonical,venue,id);
+        store.jdbc().update("INSERT INTO discovery_candidate_identities(venue_id,identity_key,candidate_id) VALUES (?,?,?) ON CONFLICT DO NOTHING",venue,shadow.get("identity_key"),canonical);
+        store.audit(id,(String)shadow.get("status"),operation,(String)shadow.get("matching_class"));
     }
     private static String candidateFingerprint(EventExtractor.Event event) {
         return EventNormalizer.hash(event.title()+event.starts()+event.state()+event.evidence()+(event.sourceCategories().isEmpty()?"":"|"+event.sourceCategories().stream().sorted().distinct().toList()));
@@ -236,10 +272,21 @@ public class EventCandidateProcessor {
             reconcileConcertListingShadows(venue,origin.sourceId(),observation,EventChangeMonitor.date(observation),
                 candidateFingerprint(observation),operation);
         }
-        List<Map<String,Object>> previous=store.jdbc().queryForList("""
-            SELECT c.* FROM discovery_candidates c WHERE c.venue_id=? AND
-            (c.identity_key=? OR c.id IN (SELECT candidate_id FROM discovery_candidate_identities WHERE venue_id=? AND identity_key=?))
-            """,venue.getId(),identity,venue.getId(),identity);
+        List<Map<String,Object>> previous=byIdentity(venue.getId(),identity);
+        List<Map<String,Object>> exact=date==null ? List.of() : store.jdbc().queryForList(
+            "SELECT c.*,s.approved AS source_approved FROM discovery_candidates c JOIN discovery_sources s ON s.id=c.source_id WHERE c.venue_id=? AND c.event_date=?",venue.getId(),date)
+            .stream().filter(c -> !"DUPLICATE".equals(c.get("status")) && DiscoveryBatchMerger.sameExactOccurrence(evaluator.event(c),event)).toList();
+        // Keep the existing identity unless a matching protected record already
+        // owns the occurrence. A conflicting verification must not create another row.
+        if (!exact.isEmpty() && (previous.isEmpty() || containsCandidate(exact,Objects.requireNonNull(previous.getFirst())))) {
+            var selected=exact.stream().min(Comparator.<Map<String,Object>>comparingInt(c -> untouchedOpen(c) ? 1 : 0)
+                .thenComparingInt(c -> Boolean.TRUE.equals(c.get("source_approved")) ? 0 : 1)
+                .thenComparing(c -> (String)c.get("id"))).orElseThrow();
+            previous=List.of(selected);
+            for(var shadow:exact) if(!Objects.equals(shadow.get("id"),selected.get("id")) && untouchedOpen(shadow)
+                && (Boolean.TRUE.equals(selected.get("source_approved")) || !Boolean.TRUE.equals(shadow.get("source_approved"))))
+                archiveOccurrence(shadow,(String)selected.get("id"),venue.getId(),operation);
+        }
         // A resolved year changes the fallback hash. Reuse only an unambiguous source/day occurrence.
         if(previous.isEmpty() && date!=null) {
             List<Map<String,Object>> matches=new ArrayList<>();boolean unknownRelative=false;
@@ -263,7 +310,7 @@ public class EventCandidateProcessor {
         // The same event can be exposed as JSON-LD, a text list and a detail URL.
         if (previous.isEmpty() && date!=null && !evaluator.verification(event,venue.getId(),venue.getName()).conflicting()) {
             var sameOccurrence=store.jdbc().queryForList("SELECT * FROM discovery_candidates WHERE venue_id=? AND event_date=?",venue.getId(),date)
-                .stream().filter(c -> !EventNormalizer.distinctTimedOccurrences(evaluator.event(c),event)
+                .stream().filter(c -> !archivedOccurrence(c) && compatibleStartTimes(evaluator.event(c),event)
                     && (EventMatcher.nameMatches(event.title(),(String)c.get("title")) || EventMatcher.nameMatches((String)c.get("title"),event.title()))).toList();
             if (!sameOccurrence.isEmpty()) previous=List.of(sameOccurrence.stream().min(
                 Comparator.<Map<String,Object>,Integer>comparing(c -> "AUTOMATIC".equals(c.get("decision_origin")) ? 1 : 0)
@@ -278,7 +325,7 @@ public class EventCandidateProcessor {
             if(priorDay!=null && !priorDay.equals(date) && prior.get("calendar_entry_id")==null
                 && ("AUTOMATIC".equals(prior.get("decision_origin")) || List.of("REJECTED","IGNORED").contains(prior.get("status"))) && EventLifecycle.signal(event).equals("ACTIVE")) {
                 identity=EventNormalizer.hash("edition|"+EventChangeMonitor.identity(event)+"|"+date);
-                previous=store.jdbc().queryForList("SELECT * FROM discovery_candidates WHERE venue_id=? AND identity_key=?",venue.getId(),identity);
+                previous=byIdentity(venue.getId(),identity);
             }
         }
         Map<String,Object> old=previous.isEmpty() ? null : previous.getFirst();
@@ -286,7 +333,7 @@ public class EventCandidateProcessor {
         // A reused official URL/UID may now advertise an entirely different party. Keep both candidates.
         if(old!=null && old.get("calendar_entry_id")!=null && !EventMatcher.nameMatches(event.title(),(String)old.get("title"))) {
             identity=EventNormalizer.hash("replacement|"+old.get("id")+"|"+EventNormalizer.text(event.title())+"|"+date);
-            var replacement=store.jdbc().queryForList("SELECT * FROM discovery_candidates WHERE venue_id=? AND identity_key=?",venue.getId(),identity);
+            var replacement=byIdentity(venue.getId(),identity);
             old=replacement.isEmpty() ? null : replacement.getFirst();
         }
         // Unapproved observations remain available to monitoring; they must not
@@ -312,7 +359,7 @@ public class EventCandidateProcessor {
             return;
         }
         if (old!=null && old.get("calendar_entry_id")!=null
-                && (EventChangeMonitor.classify(evaluator.event(old),event,false)==null
+                && (EventChangeMonitor.classify(evaluator.event(old),event,false,SafeUrls.ownsProgramme(venue.getWebsiteUrl(),event.url()))==null
                     || !sourceId.equals(old.get("source_id")) && compatibleFallback(evaluator.event(old),event,venue.getName())
                     && !Boolean.TRUE.equals(store.jdbc().queryForObject("SELECT EXISTS(SELECT 1 FROM event_changes WHERE candidate_id=? AND blocks_publication)",Boolean.class,old.get("id"))))) {
             store.jdbc().update("UPDATE discovery_candidates SET raw_event=?,fingerprint=?,evidence=?,source_url=?,updated_at=now() WHERE id=?",

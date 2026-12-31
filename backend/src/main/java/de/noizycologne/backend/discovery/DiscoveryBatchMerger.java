@@ -36,7 +36,7 @@ final class DiscoveryBatchMerger {
             var times=starts.stream().map(EventNormalizer::time).filter(Objects::nonNull).distinct().toList();
             boolean conflict=dates.size()>1 || times.size()>1
                 || ordered.stream().map(i -> EventLifecycle.signal(i.event())).distinct().count()>1
-                || ordered.stream().anyMatch(i -> EventVerification.assess(i.event(),venue).conflicting());
+                || ordered.stream().anyMatch(i -> EventVerification.assess(i.event(),"",true).conflicting());
             if (dates.size()==1 && times.size()<=1) starts=List.of(dates.getFirst()+(times.isEmpty() ? "" : "T"+times.getFirst()));
             StringBuilder states=new StringBuilder();StringBuilder evidence=new StringBuilder();
             for (var origin:ordered) {
@@ -52,10 +52,20 @@ final class DiscoveryBatchMerger {
                 evidence.append("Quelle: ").append(origin.event().url()).append('\n').append(details,0,Math.min(budget,details.length())).append('\n');
             }
             if (conflict) states.append(" SOURCE_CONFLICT");
+            var reportedLocations=ordered.stream().map(i -> i.event().location()).filter(l -> !l.isBlank()).distinct().toList();
+            if (reportedLocations.stream().anyMatch(a -> reportedLocations.stream().anyMatch(b ->
+                    !locationMatches(a,b) && !locationMatches(b,a)))) states.append(" SOURCE_LOCATION_CONFLICT");
             String location=event.location().isBlank() ? ordered.stream().map(i -> i.event().location()).filter(l -> !l.isBlank()).findFirst().orElse("") : event.location();
             String text=ordered.size()==1 ? event.evidence() : evidence.substring(0,Math.min(8000,evidence.length()));
-            var scoped=venue.isBlank() && event.identity().isBlank() ? Objects.requireNonNull(ordered.stream().map(Input::event)
-                .filter(item -> !item.identity().isBlank()).findFirst().orElse(event)) : event;
+            var identities=ordered.stream().map(Input::event).filter(item -> !item.identity().isBlank()).toList();
+            // The chosen source and the occurrence identity are independent. If a
+            // detail page omitted its ID, keep the unique corroborated listing ID.
+            var scoped=event;
+            if(event.identity().isBlank() && !identities.isEmpty()) {
+                var identified=Objects.requireNonNull(identities.getFirst());
+                if (venue.isBlank() || identities.stream().map(EventExtractor.Event::identity).distinct().count()==1
+                        && sameExactOccurrence(event,identified)) scoped=identified;
+            }
             result.add(new Merged(primary,new EventExtractor.Event(scoped.identity(),event.title(),scoped.url(),starts,text,Objects.requireNonNull(states.toString()),location,ordered.stream().map(i -> i.event().place()).reduce(EventPlace.empty(),(left,right)->Objects.requireNonNull(left).merge(right)),ordered.stream().flatMap(i -> i.event().sourceCategories().stream()).distinct().toList()),List.copyOf(ordered)));
         }
         return result;
@@ -77,6 +87,10 @@ final class DiscoveryBatchMerger {
         boolean sameIdentity=!a.identity().isBlank() && a.identity().equals(b.identity());
         if (sameIdentity) return true;
         if (EventNormalizer.distinctTimedOccurrences(a,b)) return false;
+        // A disagreement about verification is not another occurrence. In a shared
+        // programme, match only exact timed observations from the same website.
+        if (!venue.isBlank() && (left.official() || !a.location().isBlank())
+                && (right.official() || !b.location().isBlank()) && sameExactOccurrence(a,b)) return true;
         // An extraction has no configured venue yet. Same-page structured data
         // and the rendered card may describe the same occurrence.
         if (venue.isBlank()) {
@@ -91,6 +105,35 @@ final class DiscoveryBatchMerger {
         if (da==null || db==null) return false;
         if (da.equals(db)) return true;
         return a.identity().isBlank() || b.identity().isBlank();
+    }
+    static boolean sameExactOccurrence(EventExtractor.Event a,EventExtractor.Event b) {
+        String title=EventNormalizer.text(a.title());
+        if (title.isBlank() || !title.equals(EventNormalizer.text(b.title()))) return false;
+        var day=EventChangeMonitor.date(a);
+        if (day==null || !day.equals(EventChangeMonitor.date(b))) return false;
+        var times=a.starts().stream().map(EventNormalizer::time).filter(Objects::nonNull).distinct().toList();
+        var otherTimes=b.starts().stream().map(EventNormalizer::time).filter(Objects::nonNull).distinct().toList();
+        if (times.size()!=1 || !times.equals(otherTimes)) return false;
+        try {
+            var first=SafeUrls.parse(CanonicalSourceUrl.of(a.url()));
+            var second=SafeUrls.parse(CanonicalSourceUrl.of(b.url()));
+            if (!SafeUrls.sameWebsite(first,second)) return false;
+            // A stable detail reference corroborates even inconsistent place labels.
+            if (SafeUrls.sameWebsitePage(first,second) &&
+                    (detailReference(a,first) || detailReference(b,second))) return true;
+        } catch (IllegalArgumentException ex) { return false; }
+        // A shared website is not itself an occurrence ID. Require corroboration
+        // by a detail reference, a matching reported place or a complete address.
+        String first=EventNormalizer.text(a.location()).replace(" ","");
+        String second=EventNormalizer.text(b.location()).replace(" ","");
+        if (first.isBlank() || second.isBlank()) return a.place().sameConfirmedAddress(b.place());
+        return first.equals(second) && !a.place().merge(b.place()).conflicting();
+    }
+    private static boolean detailReference(EventExtractor.Event event,java.net.URI url) {
+        try {
+            return !event.identity().isBlank() &&
+                SafeUrls.sameWebsitePage(SafeUrls.parse(CanonicalSourceUrl.of(event.identity())),url);
+        } catch (IllegalArgumentException ex) { return false; }
     }
     static boolean locationMatches(String location,String venue) {
         if (location.isBlank() || venue.isBlank()) return true;

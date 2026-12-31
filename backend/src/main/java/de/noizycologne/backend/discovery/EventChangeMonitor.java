@@ -68,7 +68,7 @@ public class EventChangeMonitor {
             Map<String,Object> reference=new HashMap<>();reference.put("calendar_entry_id",entry.get("id"));
             if(present) {
                 for(var found:observations) if(found.official() && !EventNormalizer.distinctTimedOccurrences(old,found.event()) && Objects.equals(date(old),date(found.event())) && EventMatcher.nameMatches(found.event().title(),old.title())) {
-                    String kind=classify(old,found.event(),false);
+                    String kind=classify(old,found.event(),false,SafeUrls.ownsProgramme(venue.getWebsiteUrl(),found.event().url()));
                     if(kind!=null && !kind.equals("EVENT_CHANGED")) alert(reference,venue,kind,old,found.event(),sourceUrl(found.sourceId()),"Geänderter offizieller Befund zu bestehendem Kalendereintrag");
                 }
                 continue;
@@ -96,11 +96,12 @@ public class EventChangeMonitor {
                 var history=store.jdbc().queryForList("SELECT event_data FROM discovery_observations WHERE candidate_id=? AND source_id=? ORDER BY observed_at DESC,id DESC LIMIT 1",String.class,candidate.get("id"),found.sourceId());
                 var sourceBefore=history.isEmpty() ? old : JsonValues.readRequired(json,Objects.requireNonNull(history.getFirst()),EventExtractor.Event.class);
                 boolean unchanged=!history.isEmpty() && fingerprint(sourceBefore).equals(fingerprint(event));
-                boolean supplement=history.isEmpty() && compatibleSupplement(old,event,venue.getName());
+                boolean officialProgramme=SafeUrls.ownsProgramme(venue.getWebsiteUrl(),event.url());
+                boolean supplement=history.isEmpty() && compatibleSupplement(old,event,venue.getName(),officialProgramme);
                 if (unchanged || supplement) {
                     // A resolved source day must also replace an undated technical baseline.
                     // record() never writes manual decisions or calendar values.
-                    if(found.official() && date(old)==null && date(event)!=null && EventVerification.assess(event,venue.getName()).sufficient())
+                    if(found.official() && date(old)==null && date(event)!=null && EventVerification.assess(event,venue.getName(),officialProgramme).sufficient())
                         record((String)candidate.get("id"),found.sourceId(),event,operation);
                     else rememberOrigin((String)candidate.get("id"),found.sourceId(),event,operation);
                     continue;
@@ -110,7 +111,7 @@ public class EventChangeMonitor {
                     if (!fingerprint(old).equals(fingerprint(event))) alert(candidate,venue,"CONFLICTING_SOURCES",old,event,sourceUrl(found.sourceId()),"Abweichende nicht-offizielle Quelle; Bestätigung erforderlich");
                     continue;
                 }
-                String kind=classify(sourceBefore,event,false);
+                String kind=classify(sourceBefore,event,false,officialProgramme);
                 if (kind!=null) alert(candidate,venue,kind,old,event,sourceUrl(found.sourceId()),"Offizieller Quellenbefund weicht ab: "+kind);
                 if("POSSIBLE_REPLACEMENT".equals(kind)) observation((String)candidate.get("id"),found.sourceId(),event,operation);
                 else record((String)candidate.get("id"),found.sourceId(),event,operation);
@@ -129,12 +130,12 @@ public class EventChangeMonitor {
             }
         }
     }
-    private boolean compatibleSupplement(EventExtractor.Event old,EventExtractor.Event event,String venue) {
+    private boolean compatibleSupplement(EventExtractor.Event old,EventExtractor.Event event,String venue,boolean officialProgramme) {
         return Objects.equals(date(old),date(event)) && date(old)!=null
             && (EventMatcher.nameMatches(old.title(),event.title()) || EventMatcher.nameMatches(event.title(),old.title()))
-            && DiscoveryBatchMerger.locationMatches(event.location(),venue)
+            && (officialProgramme || DiscoveryBatchMerger.locationMatches(event.location(),venue))
             && EventLifecycle.signal(old).equals("ACTIVE") && EventLifecycle.signal(event).equals("ACTIVE")
-            && !EventVerification.assess(event,venue).conflicting()
+            && !EventVerification.assess(event,venue,officialProgramme).conflicting()
             && (old.starts().stream().map(EventNormalizer::time).filter(Objects::nonNull).findFirst().isEmpty()
                 || event.starts().stream().map(EventNormalizer::time).filter(Objects::nonNull).findFirst().isEmpty()
                 || old.starts().stream().map(EventNormalizer::time).filter(Objects::nonNull).findFirst()
@@ -157,12 +158,15 @@ public class EventChangeMonitor {
     }
     /** Explicit state tokens avoid turning a DJ's illness mentioned in prose into an event cancellation. */
     public static String classify(EventExtractor.Event old,EventExtractor.Event event,boolean conflict) {
-        var verification=EventVerification.assess(event, "");
+        return classify(old,event,conflict,false);
+    }
+    static String classify(EventExtractor.Event old,EventExtractor.Event event,boolean conflict,boolean officialProgramme) {
+        var verification=EventVerification.assess(event, "",officialProgramme);
         if (conflict || verification.conflicting()) return "CONFLICTING_SOURCES";
         if (!PartyOnlyPolicy.blocked(old) && PartyOnlyPolicy.blocked(event)) return "CONFLICTING_SOURCES";
         String lifecycle=EventLifecycle.signal(event);
         if (lifecycle.equals("CANCELLED")) return "CANCELLATION_DETECTED";
-        if (fingerprint(old).equals(fingerprint(event)) || sameMeaning(old,event)) return null;
+        if (fingerprint(old).equals(fingerprint(event)) || sameMeaning(old,event,officialProgramme)) return null;
         if (lifecycle.equals("LINEUP_CHANGE")) return "LINEUP_CHANGE";
         if (lifecycle.equals("POSTPONED") || lifecycle.equals("RESCHEDULED")) return "RESCHEDULE_DETECTED";
         if (!Objects.equals(date(old),date(event)) && date(old)!=null && date(event)!=null) return "RESCHEDULE_DETECTED";
@@ -174,15 +178,15 @@ public class EventChangeMonitor {
         return null;
     }
     /** Technical confirmation labels alone do not change an otherwise identical event. */
-    private static boolean sameMeaning(EventExtractor.Event old,EventExtractor.Event event) {
+    private static boolean sameMeaning(EventExtractor.Event old,EventExtractor.Event event,boolean officialProgramme) {
         return EventNormalizer.text(old.title()).equals(EventNormalizer.text(event.title()))
             && old.starts().stream().map(EventChangeMonitor::normalizedStart).sorted().distinct().toList()
                 .equals(event.starts().stream().map(EventChangeMonitor::normalizedStart).sorted().distinct().toList())
-            && EventNormalizer.text(old.location()).equals(EventNormalizer.text(event.location()))
+            && (officialProgramme || EventNormalizer.text(old.location()).equals(EventNormalizer.text(event.location())))
             && EventNormalizer.text(old.evidence()).equals(EventNormalizer.text(event.evidence()))
             && new HashSet<>(old.sourceCategories()).equals(new HashSet<>(event.sourceCategories()))
             && EventLifecycle.signal(old).equals(EventLifecycle.signal(event))
-            && EventVerification.assess(old, "").status().equals(EventVerification.assess(event, "").status());
+            && EventVerification.assess(old, "",officialProgramme).status().equals(EventVerification.assess(event, "",officialProgramme).status());
     }
     @Transactional
     public void record(String candidate,String source,EventExtractor.Event event,String operation) {

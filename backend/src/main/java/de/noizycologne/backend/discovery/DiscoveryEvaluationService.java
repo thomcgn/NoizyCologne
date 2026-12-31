@@ -87,7 +87,9 @@ public class DiscoveryEvaluationService {
         return venueName;
     }
     public EventVerification.Result verification(EventExtractor.Event event,String venueId,String venueName) {
-        return EventVerification.assess(event,verifiedVenueName(event,venueId,venueName));
+        boolean officialProgramme=venueId!=null && SafeUrls.ownsProgramme(
+            store.jdbc().queryForObject("SELECT website_url FROM venues WHERE id=?",String.class,venueId),event.url());
+        return EventVerification.assess(event,verifiedVenueName(event,venueId,venueName),officialProgramme);
     }
     public EventMatcher.Match evaluate(EventExtractor.Event event,String venueId,String venueName,boolean approved,Rules rules) {
         return evaluate(event,venueId,venueName,approved,rules,true);
@@ -107,7 +109,7 @@ public class DiscoveryEvaluationService {
                     ? "Nicht ausreichend klassifizierbar: keine belegten Veranstaltungsgenres; "+String.join("; ",verification(event,venueId,venueName).reasons())
                     : "Nicht ausreichend klassifizierbar: Genre-Match unter 50 % ("+coverage.percent()+" %)","UNCLASSIFIABLE");
         }
-        var result=matcher.match(event,venueId==null ? "" : verifiedVenueName(event,venueId,venueName),rules.parties(),rules.aliases(),rules.genres(),venueId!=null && approved);
+        var result=matcher.match(event,rules.parties(),rules.aliases(),rules.genres(),venueId!=null && approved,verification(event,venueId,venueId==null ? "" : venueName));
         if (venueId==null && !result.status().equals("IGNORED")) return new EventMatcher.Match("NEEDS_REVIEW",result.partyId(),"Veranstaltungsort aus der Sonderquelle redaktionell zuordnen; "+result.reason(),result.classification());
         if (!result.status().equals("READY")) return result;
         var date=EventNormalizer.date(event.starts().getFirst());

@@ -259,6 +259,6 @@ public class DiscoveryScheduler {
         return List.of("EVENTS_FOUND","NO_EVENTS","EXCLUDED_CONCERTS").contains(status);
     }
     private boolean official(Venue venue,String url) {
-        return !venue.getWebsiteUrl().isBlank() && SafeUrls.sameWebsite(SafeUrls.parse(venue.getWebsiteUrl()),SafeUrls.parse(url));
+        return SafeUrls.ownsProgramme(venue.getWebsiteUrl(),url);
     }
 }

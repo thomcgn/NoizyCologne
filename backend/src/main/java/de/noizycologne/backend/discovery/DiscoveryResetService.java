@@ -37,7 +37,7 @@ public class DiscoveryResetService {
         this.keywords=keywords;this.store=store;this.evaluator=evaluator;this.importer=importer;this.geography=geography;
     }
     static boolean selected(Map<String,Object> row,Selection selection) {
-        if (row.get("calendar_entry_id")!=null || "IMPORTED".equals(row.get("status"))) return false;
+        if (row.get("calendar_entry_id")!=null || "IMPORTED".equals(row.get("status")) || EventCandidateProcessor.archivedOccurrence(row)) return false;
         if (!"AUTOMATIC".equals(row.get("decision_origin")))
             return selection.includeManualRejected() && "MANUAL".equals(row.get("decision_origin")) && "REJECTED".equals(row.get("status"));
         return selection.mode()!=Mode.IGNORED || List.of("IGNORED","REJECTED").contains(row.get("status"));

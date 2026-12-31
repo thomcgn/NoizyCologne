@@ -12,6 +12,12 @@ public record EventPlace(String city,String country,String street,String postalC
         street=Objects.toString(street,"").trim();postalCode=Objects.toString(postalCode,"").trim();reference=Objects.toString(reference,"").trim();
     }
     public static @NonNull EventPlace empty() {return new EventPlace("","","","","",null,null,false);}
+    boolean sameConfirmedAddress(EventPlace other) {
+        return !merge(other).conflicting() && !city.isBlank() && !street.isBlank() && !postalCode.isBlank()
+            && CologneGeography.name(city).equals(CologneGeography.name(other.city()))
+            && CologneGeography.name(street).equals(CologneGeography.name(other.street()))
+            && postalCode.equals(other.postalCode());
+    }
     public @NonNull EventPlace merge(EventPlace other) {
         if(other==null) return this;
         boolean conflict=conflicting || other.conflicting || !city.isBlank() && !other.city.isBlank() && !(CologneGeography.cologne(city) && CologneGeography.cologne(other.city)) && !CologneGeography.name(city).equals(CologneGeography.name(other.city))
