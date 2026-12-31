@@ -83,4 +83,60 @@ class DiscoveryBatchMergerTests {
         }
     }
 
+    @Test void exactTimedProgrammeObservationsMergeDespiteVerificationConflict() {
+        var listing=new EventExtractor.Event("", "Kinky Circus","https://club.example/events",
+            List.of("2027-01-09T20:45:00Z"),"Party","SOURCE_CONFLICT","Club Bahnhof Ehrenfeld");
+        var detail=new EventExtractor.Event("https://www.club.example/events/12170","Kinky Circus","https://www.club.example/events/12170",
+            List.of("2027-01-09T21:45"),"Party","","Club Bahnhof Ehrenfeld");
+        var first=new DiscoveryBatchMerger.Input("listing",listing,true,true);
+        var second=new DiscoveryBatchMerger.Input("detail",detail,true,true);
+        for(var order:List.of(List.of(first,second),List.of(second,first))) {
+            var result=DiscoveryBatchMerger.merge(order,"Club Bahnhof Ehrenfeld");
+            assertThat(result).hasSize(1);
+            var merged=requireNonNull(result.getFirst());
+            assertThat(merged.origins()).hasSize(2);
+            assertThat(merged.event().starts()).containsExactly("2027-01-09T21:45");
+            assertThat(merged.event().state()).contains("SOURCE_CONFLICT");
+        }
+        var elsewhere=new EventExtractor.Event("another",detail.title(),"https://club.example/events/other",
+            detail.starts(),"Party","","Second Hall");
+        var later=new EventExtractor.Event("later",detail.title(),detail.url(),List.of("2027-01-09T23:00"),"Party","",detail.location());
+        assertThat(DiscoveryBatchMerger.sameExactOccurrence(listing,elsewhere)).isFalse();
+        assertThat(DiscoveryBatchMerger.sameExactOccurrence(listing,later)).isFalse();
+        assertThat(DiscoveryBatchMerger.sameExactOccurrence(listing,detail)).isTrue();
+    }
+
+    @Test void listingAndDetailOfSharedProgrammeKeepStableIdentityEvenForDifferentHall() {
+        String url="https://club.example/events/12175/small-things";
+        var listing=new EventExtractor.Event(url,"Small Things",url,List.of("2027-01-08T23:00"),"Party","","Second Hall");
+        var detail=new EventExtractor.Event("","Small Things",url,List.of("2027-01-08T22:00:00Z"),"Party","","Second Hall");
+        var distinct=new EventExtractor.Event("other","Herz an Herz","https://club.example/events/12080",
+            List.of("2027-01-08T23:00"),"Party","","Club Bahnhof Ehrenfeld");
+        var first=new DiscoveryBatchMerger.Input("listing",listing,true,true);
+        var second=new DiscoveryBatchMerger.Input("detail",detail,true,true);
+        var other=new DiscoveryBatchMerger.Input("listing",distinct,true,true);
+        for(var order:List.of(List.of(first,second,other),List.of(second,first,other))) {
+            var result=DiscoveryBatchMerger.merge(order,"Club Bahnhof Ehrenfeld");
+            assertThat(result).hasSize(2);
+            var merged=requireNonNull(result.stream().filter(item -> item.event().title().equals("Small Things")).findFirst().orElseThrow());
+            assertThat(merged.event().identity()).isEqualTo(url);
+            assertThat(merged.origins()).hasSize(2);
+            assertThat(merged.event().state()).doesNotContain("SOURCE_CONFLICT","SOURCE_LOCATION_CONFLICT");
+            assertThat(EventVerification.assess(merged.event(),"Club Bahnhof Ehrenfeld").reasons())
+                .containsExactly("Veranstaltungsort laut Quelle: „Second Hall“; zugeordnete Location: „Club Bahnhof Ehrenfeld“");
+            assertThat(EventVerification.assess(merged.event(),"Second Hall").sufficient()).isTrue();
+        }
+    }
+
+    @Test void genuinelyDifferentHallReportsForSameIdentityStillNeedReview() {
+        var url="https://club.example/events/100";
+        var first=new EventExtractor.Event(url,"Party",url,List.of("2027-01-08T23:00"),"Party","","Hall A");
+        var second=new EventExtractor.Event(url,"Party",url,first.starts(),"Party","","Hall B");
+        var merged=requireNonNull(DiscoveryBatchMerger.merge(List.of(
+            new DiscoveryBatchMerger.Input("listing",first,true,true),
+            new DiscoveryBatchMerger.Input("detail",second,true,true)),"Hall A").getFirst());
+        assertThat(EventVerification.assess(merged.event(),"Hall A").reasons())
+            .containsExactly("Quellenbefunde nennen unterschiedliche Veranstaltungsorte");
+    }
+
 }
